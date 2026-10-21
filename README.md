@@ -1,28 +1,36 @@
-# SingleTick V8.4 — Isolated Android service install check
+# SingleTick V8.5 — Android native Node offline diagnostic
 
-**This private GitHub repository builds an experimental Android foreground-service diagnostic APK, NOT a WhatsApp messaging client.** Do not link any WhatsApp account to it or expect HOLD/single-tick operation.
+**Build verified; phone runtime execution NOT YET verified.** This is an experimental standalone Android **runtime self-test** app. It is not a WhatsApp client.
 
-## Why this APK is different
+## What changed from V8.4
 
-A previously shared `app-debug.apk` was blocked on the phone with `App not installed as package conflicts with an existing package`. Android requires APK updates to use the same signing certificate as the app already installed under that application ID.
+- A real ARM64 Node.js 24.22.0 mobile library (`libnode.so`) is packaged with its matching JNI bridge.
+- A dedicated Android `:smoke` foreground short-service runs a bundled JavaScript self-test when requested by the user. It tests SHA-256 cryptography, timers, and loopback TCP without accessing WhatsApp.
+- Results are stored as private app data in `node-smoke-data/runtime-smoke.json` and displayed by **Read offline Node report**.
+- The old foreground service/network notification test remains available.
+- The V8.5 Android application ID is `com.singletick.v8.nodesmoke`. It **does not replace** the V8.4 `com.singletick.v8.servicecheck` application, so you should not uninstall the old app.
+- No WhatsApp credentials, chat history, pairing codes, contact IDs or Baileys engine are bundled.
 
-To prevent replacing or uninstalling the existing app, this test package uses a **new** install identity:
+## Verified build
 
-- Application ID: `com.singletick.v8.servicecheck`
-- Visible app label: **SingleTick V8 Service Test**
-- Version code: **4**
-- Previous test application ID: `com.singletick.v8.foundation` (not changed or uninstalled).
+GitHub Actions run: https://github.com/aizazq010/singletick-android/actions/runs/39633320229
 
-The Java/Gradle namespace remains `com.singletick.v8.foundation`; it does **not** determine the installed application ID. This change has intentionally not migrated WhatsApp credentials or state.
+The build checks that: (a) the downloaded archive SHA-256 matches the pinned digest; (b) `libnode.so` is AArch64 ELF with 16 KB page alignment; (c) the JNI compilation succeeds using C++20 and Android NDK 27; (d) the built APK has the V8.5 package name; and (e) the APK includes both libraries and the offline script.
 
-## What it can and cannot test
+Source of mobile Node: https://github.com/fogtape/nodejs-mobile/releases/tag/v24.22.0-0 (community build, not provided or independently audited by Meta/OpenAI). The release file `nodejs-mobile-android-24.22.0-0.zip` is pinned to `9b068f4ad4c755f26c04b31883c536f037a4831e6575847a699cdf5fa72dde25`.
 
-The APK contains a foreground service with a separate `:engine` process, notification, network-status monitoring and diagnostic screens. It **does not contain** Baileys, native Node.js `libnode.so`, JNI runtime, encrypted WhatsApp sessions, text/media chats, or selective receipt controls. The larger V8.4 development source is preserved separately.
+## Test procedure on a disposable device
 
-Play Protect may still warn about an APK built with a temporary debug signing key; this warning is separate from the package conflict. **Do not disable Play Protect or force installation to complete a test.**
+1. Do not uninstall V8.4. V8.5 is a separate application named **SingleTick V8.5 Node Test**.
+2. Launch V8.5 and select **Run offline Node runtime test**.
+3. Wait 10 seconds, then select **Read offline Node report**.
+4. If `ok:true` with crypto, timer and loopback success, the embedded Node runtime has passed its first phone-level self-test. Otherwise save the non-sensitive report; avoid sharing private app data.
+5. Play Protect may flag debug-signed test builds. Do not disable Play Protect to force an installation.
 
-## Building
+This probe does not prove long-term background stability, websocket functionality, WhatsApp linking or selective delivery-receipt behavior. The next phase is a separately reviewed Baileys engine bundle after the phone-level Node runtime passes.
 
-Open the repository's [GitHub Actions page](https://github.com/aizazq010/singletick-android/actions), choose the latest successful run named *SingleTick V8.4 isolated service APK*, and download the artifact **SingleTick-V8-4-Isolated-Service-Debug-APK**. The workflow compiles the app using Android SDK 35 and Gradle 8.9, then uses Android's `aapt` tool to assert the installed package identity before uploading the debug APK. A green build verifies compilation and package identity, **not** device installation or WhatsApp compatibility.
+## Safety boundaries
 
-No previous app should be uninstalled. This is a private experimental build and is not a finished SingleTick product.
+- The third-party runtime is SHA-pinned for download integrity; hash verification is not equivalent to a complete security audit.
+- No WhatsApp sessions, chat records, keys, numbers or link codes should be committed to GitHub.
+- GitHub Actions artifacts expire after seven days. The private source repository remains available.
