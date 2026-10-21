@@ -97,7 +97,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.4 · Android-managed service checkpoint", 14, MUTE, false));
+        root.addView(text("V8.5 · Offline native Node runtime diagnostic", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -127,6 +127,40 @@ public final class MainActivity extends Activity {
             "\n" + networkReport() +
             "\n\n" + RuntimeProbe.report(this)));
         root.addView(inspect);
+        root.addView(gap(12));
+        root.addView(card("NATIVE NODE RUNTIME · OFFLINE TEST",
+            "This separate Android process runs a real embedded Node.js instance and tests cryptography, a timer, and a loopback socket. No WhatsApp account or messages are accessed."));
+        Button runNode = new Button(this);
+        runNode.setAllCaps(false);
+        runNode.setText("Run offline Node runtime test");
+        runNode.setOnClickListener(v -> {
+            Intent test = new Intent(this, RuntimeSmokeService.class).setAction(RuntimeSmokeService.RUN);
+            try {
+                startForegroundService(test);
+                dialog("Test requested", "Wait around 10 seconds, then tap Read offline Node report. This does not connect to WhatsApp.");
+            } catch (RuntimeException e) {
+                dialog("Unable to start offline runtime", e.getClass().getSimpleName());
+            }
+        });
+        root.addView(runNode);
+        Button readNode = new Button(this);
+        readNode.setAllCaps(false);
+        readNode.setText("Read offline Node report");
+        readNode.setOnClickListener(v -> {
+            java.io.File report = new java.io.File(getFilesDir(), "node-smoke-data/runtime-smoke.json");
+            if (!report.isFile()) {
+                dialog("No report yet", "The runtime test has not completed or did not reach JavaScript.");
+                return;
+            }
+            try {
+                byte[] result = java.nio.file.Files.readAllBytes(report.toPath());
+                if (result.length > 8192) throw new java.io.IOException("Unexpected report length");
+                dialog("Offline Node report", new String(result, java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                dialog("Cannot read report", e.getClass().getSimpleName());
+            }
+        });
+        root.addView(readNode);
         root.addView(gap(18));
         root.addView(text("Test only: opening this screen does not start a messaging engine or delay WhatsApp delivery receipts.", 12, MUTE, false));
         setContentView(scroll);
