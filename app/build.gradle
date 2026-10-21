@@ -7,11 +7,17 @@ android {
         applicationId 'com.singletick.v8.servicecheck'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.8.4-coexistence-install-check'
+        versionCode 5
+        versionName '0.8.5-offline-node-smoke'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    defaultConfig { ndk { abiFilters 'arm64-v8a' } }
+    externalNativeBuild { cmake { path 'CMakeLists.txt' version '3.22.1' } }
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
+
+    // V8.5 native integration: only ARM64, no WhatsApp engine or user credentials.
+    // Builds fail if the version-pinned runtime is not installed by CI.
