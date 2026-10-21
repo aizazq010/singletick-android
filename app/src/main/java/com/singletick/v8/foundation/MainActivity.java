@@ -1,12 +1,17 @@
 package com.singletick.v8.foundation;
 
 import android.app.Activity;
-import android.os.Build;
-import android.os.Bundle;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.view.Gravity;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Build;
+import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -14,42 +19,76 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 public final class MainActivity extends Activity {
-    private final int BG = Color.rgb(13, 17, 22);
-    private final int PANEL = Color.rgb(25, 31, 39);
-    private final int WHITE = Color.rgb(237, 241, 245);
-    private final int MUTE = Color.rgb(166, 179, 189);
-    private final int GREEN = Color.rgb(71, 211, 141);
+    private static final int BG = Color.rgb(13, 17, 22);
+    private static final int PANEL = Color.rgb(25, 31, 39);
+    private static final int WHITE = Color.rgb(237, 241, 245);
+    private static final int MUTE = Color.rgb(166, 179, 189);
+    private static final int GREEN = Color.rgb(71, 211, 141);
 
-    private int dp(float amount) { return (int) (amount * getResources().getDisplayMetrics().density + 0.5f); }
-
-    private TextView text(String value, int sp, int color, boolean bold) {
-        TextView v = new TextView(this);
-        v.setText(value);
-        v.setTextSize(sp);
-        v.setTextColor(color);
-        if (bold) v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        v.setPadding(0, dp(3), 0, dp(3));
+    private int dp(float amount) {
+        return (int) (amount * getResources().getDisplayMetrics().density + 0.5f);
+    }
+    private TextView text(String message, int size, int color, boolean bold) {
+        TextView value = new TextView(this);
+        value.setText(message);
+        value.setTextSize(size);
+        value.setTextColor(color);
+        if (bold) value.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        value.setPadding(0, dp(3), 0, dp(3));
+        return value;
+    }
+    private View gap(int height) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(height)));
         return v;
     }
-
-    private LinearLayout panel(String label, String description) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(17), dp(14), dp(17), dp(14));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(PANEL);
-        bg.setCornerRadius(dp(15));
-        box.setBackground(bg);
-        box.addView(text(label, 16, WHITE, true));
-        box.addView(text(description, 13, MUTE, false));
-        return box;
+    private LinearLayout card(String title, String description) {
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        wrapper.setPadding(dp(16), dp(13), dp(16), dp(13));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(PANEL);
+        background.setCornerRadius(dp(15));
+        wrapper.setBackground(background);
+        wrapper.addView(text(title, 16, WHITE, true));
+        wrapper.addView(text(description, 13, MUTE, false));
+        return wrapper;
     }
-
+    private void dialog(String title, String message) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(message)
+            .setPositiveButton("OK", (d, i) -> d.dismiss()).show();
+    }
+    private String networkReport() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return "Connectivity service unavailable";
+        Network active = cm.getActiveNetwork();
+        NetworkCapabilities capabilities = active == null ? null : cm.getNetworkCapabilities(active);
+        boolean validated = capabilities != null &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        return validated ? "Validated network available" : "No validated network";
+    }
+    private void startMonitor() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 110);
+        }
+        Intent intent = new Intent(this, EngineMonitorService.class).setAction(EngineMonitorService.START);
+        try {
+            startForegroundService(intent);
+            dialog("Monitor requested", "The Android service was asked to start. Check the notification shade for the true running status. This does not start WhatsApp.");
+        } catch (RuntimeException e) {
+            dialog("Could not start monitor", "Android refused the service launch: " + e.getClass().getSimpleName());
+        }
+    }
+    private void stopMonitor() {
+        // Explicitly stopping the service works even if no foreground notification is visible.
+        stopService(new Intent(this, EngineMonitorService.class));
+        dialog("Monitor stopped", "The Android service has been asked to stop. No WhatsApp connection was involved.");
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(BG);
@@ -57,36 +96,39 @@ public final class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
+        root.addView(text("SingleTick", 29, GREEN, true));
+        root.addView(text("V8.4 · Android-managed service checkpoint", 14, MUTE, false));
+        root.addView(gap(20));
+        root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
+        root.addView(gap(12));
+        root.addView(card("WhatsApp transport · NOT INSTALLED", "Baileys and its Android Node runtime are not yet inside this APK. Chats, media, pairing and HOLD are unavailable."));
+        root.addView(gap(12));
+        root.addView(card("Privacy", "No contacts, WhatsApp sessions, messages or account data are accessed. This APK only reads the Android connectivity status."));
 
-        TextView brand = text("SingleTick", 29, GREEN, true);
-        root.addView(brand);
-        root.addView(text("V8 · Android cloud-build checkpoint", 14, MUTE, false));
-        root.addView(spacing(20));
-        root.addView(panel("ANDROID PACKAGE READY FOR TEST", "If this screen opens, GitHub successfully compiled and packaged the Android user-interface checkpoint."));
-        root.addView(spacing(12));
-        root.addView(panel("WhatsApp transport: NOT INSTALLED", "This build does not connect to WhatsApp, receive messages, or change delivery receipts."));
-        root.addView(spacing(12));
-        root.addView(panel("Embedded Node runtime: NOT INSTALLED", "Native runtime packaging and end-to-end WhatsApp tests are the next engineering milestone."));
-        root.addView(spacing(12));
+        root.addView(gap(15));
+        Button start = new Button(this);
+        start.setText("Start Android service test");
+        start.setAllCaps(false);
+        start.setOnClickListener(v -> startMonitor());
+        root.addView(start);
 
-        Button info = new Button(this);
-        info.setText("Run offline device check");
-        info.setAllCaps(false);
-        info.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
-          .setTitle("Offline diagnostic")
-          .setMessage("Android version: " + Build.VERSION.RELEASE + "\nABI: " + Build.SUPPORTED_ABIS[0] +
-                  "\nApp launch: PASSED\nWhatsApp engine: NOT PRESENT\nReal-message delivery: NOT TESTED")
-          .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
-          .show());
-        root.addView(info);
-        root.addView(spacing(18));
-        root.addView(text("No chat data, contacts, account credentials or messages are accessed by this diagnostic APK.", 12, MUTE, false));
+        Button stop = new Button(this);
+        stop.setText("Stop service test");
+        stop.setAllCaps(false);
+        stop.setOnClickListener(v -> stopMonitor());
+        root.addView(stop);
+
+        Button inspect = new Button(this);
+        inspect.setText("Inspect network and engine prerequisites");
+        inspect.setAllCaps(false);
+        inspect.setOnClickListener(v -> dialog("Offline diagnostics",
+            "Android: " + Build.VERSION.RELEASE +
+            "\nABI: " + Build.SUPPORTED_ABIS[0] +
+            "\n" + networkReport() +
+            "\n\n" + RuntimeProbe.report(this)));
+        root.addView(inspect);
+        root.addView(gap(18));
+        root.addView(text("Test only: opening this screen does not start a messaging engine or delay WhatsApp delivery receipts.", 12, MUTE, false));
         setContentView(scroll);
-    }
-
-    private View spacing(int size) {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(size)));
-        return v;
     }
 }

@@ -1,19 +1,27 @@
-# SingleTick Android — V8 cloud build
+# SingleTick Android — V8.4 Android service checkpoint
 
-**Status: experimental source/build checkpoint. Not a functional WhatsApp client.**
+**This repository builds an experimental Android service diagnostic APK, not a working WhatsApp client.**
 
-This private GitHub repository holds a minimal **UI-only diagnostic Android APK** for verifying the GitHub Actions Android build pipeline. It does not yet include the complete SingleTick V8.3 research project; that source remains in the previously provided archive.
+## What has been integrated
 
-The diagnostic APK **cannot** pair WhatsApp, receive messages, or hold delivery receipts. It uses no WhatsApp credentials or unofficial network protocol.
+The V8.3 research architecture for an Android-managed service is now expressed as a **separate-process foreground service** in the cloud-built APK, with user-controlled start/stop, notification, network-validation monitoring and on-device read-only checks for embedded Node/JNI/JS assets. The previous UI-only APK did not have a service.
 
-### Cloud build
+### Deliberately not included
 
-1. Open the **Actions** tab and choose **Android UI-only debug APK**.
-2. Open the latest successful run and download artifact **SingleTick-UI-only-debug-APK**.
-3. The APK is a build/environment check only. Do not test WhatsApp on it.
+The Baileys research engine, WhatsApp session credentials, Node native `libnode.so`, JNI shared library, JS bundle, text/media chat flows, and selective delivery tick controls are **not in this APK**. Its name is `V8.4 Android service checkpoint`, not a connected SingleTick release.
 
-### Next engineering gate
+The original full V8.3 research source and 55 Node tests remain in the standalone development archive; they were **not silently copied into this smaller repository**.
 
-Import and audit the complete V8.3 Android/Baileys source, then obtain a compatible Android ARM64 native Node runtime, compile an embedded-engine APK, and test registration + HOLD on a disposable device/account.
+## Build and install
 
-**Security:** Never commit `auth_info`, WhatsApp `state`, pairing codes, message histories, tokens, real phone numbers or local secrets.
+The GitHub Actions workflow `.github/workflows/android-ui-only.yml` runs on pushes to main. Open Actions, choose the latest green run and download artifact `SingleTick-Android-service-debug-APK`. The debug APK uses the same application ID as the previous diagnostic release and increments its version code.
+
+On a test phone: open V8.4; tap **Start Android service test**; optionally grant notification permission; inspect the foreground notification and its validated network status; switch apps and return; tap **Stop service test**. No WhatsApp linking codes or account credentials are involved.
+
+A foreground service is not proof that Android cannot suspend network sockets or prevent disconnects. This build only establishes an installable, controllable Android process and tests network-state callbacks.
+
+## Next
+
+Review and import the full V8.3 source (subject to size and dependency audit), then supply a **verified Android ARM64 Node runtime** for a testable embedded transport build. Conduct real-device WhatsApp linking and HOLD tests only after the native runtime passes independent, offline smoke tests.
+
+Do not upload WhatsApp `auth_info`, session `state`, message histories, pairing codes or contact identifiers.
