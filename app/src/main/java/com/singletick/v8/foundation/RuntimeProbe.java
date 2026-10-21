@@ -11,14 +11,16 @@ final class RuntimeProbe {
     static String report(Context context) {
         File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
         boolean node = new File(nativeDir, "libnode.so").isFile();
-        boolean jni = new File(nativeDir, "libsingletick_jni.so").isFile();
+        boolean jni = new File(nativeDir, "libsingletick_runtime.so").isFile();
+        boolean cpp = new File(nativeDir, "libc++_shared.so").isFile();
         boolean bundle = false;
-        try (java.io.InputStream stream = context.getAssets().open("node-bundle.zip")) {
+        try (java.io.InputStream stream = context.getAssets().open("runtime-smoke.mjs")) {
             bundle = stream.read() != -1;
         } catch (IOException ignored) { }
         return "Android native Node library: " + (node ? "PRESENT" : "MISSING")
                 + "\nJNI bridge: " + (jni ? "PRESENT" : "MISSING")
-                + "\nOffline messaging assets: " + (bundle ? "PRESENT" : "MISSING")
+                + "\nC++ shared runtime: " + (cpp ? "PRESENT" : "MISSING")
+                + "\nOffline Node test script: " + (bundle ? "PRESENT" : "MISSING")
                 + "\nWhatsApp account linked: NOT TESTED"
                 + "\nSelective HOLD receipts: NOT TESTED";
     }
