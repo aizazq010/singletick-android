@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
-        root.addView(card("WhatsApp transport · NOT INSTALLED", "Baileys and its Android Node runtime are not yet inside this APK. Chats, media, pairing and HOLD are unavailable."));
+        root.addView(card("WhatsApp transport · NOT INSTALLED", "Node.js is included for offline tests; Baileys is not installed. Chats, media, pairing and HOLD are unavailable."));
         root.addView(gap(12));
         root.addView(card("Privacy", "No contacts, WhatsApp sessions, messages or account data are accessed. This APK only reads the Android connectivity status."));
 
