@@ -1,4 +1,4 @@
-name: SingleTick Android service debug APK
+name: SingleTick V8.4 isolated service APK
 on:
   push:
     branches: [main]
@@ -29,10 +29,17 @@ jobs:
           gradle-version: '8.9'
       - name: Build V8.4 Android service debug APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
+      - name: Verify distinct APK package identity
+        shell: bash
+        run: |
+          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee /tmp/singletick-package.txt
+          grep -Fq "package: name='com.singletick.v8.servicecheck'" /tmp/singletick-package.txt
       - name: Upload Android service APK
         uses: actions/upload-artifact@v4
         with:
-          name: SingleTick-Android-service-debug-APK
+          name: SingleTick-V8-4-Isolated-Service-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
