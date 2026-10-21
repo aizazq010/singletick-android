@@ -1,3 +1,20 @@
+# SingleTick V8.5.1 — Native dependency fix
+
+**Cloud compilation passed. Runtime execution on a physical phone is still unverified.**
+
+The V8.5 Node self-test installed successfully but reported `{"ok":false,"startupError":"IllegalStateException"}`, before any JavaScript checks ran. Inspection of the actual V8.5 APK showed that `libnode.so` links against `libc++_shared.so`, yet the latter was missing from the APK.
+
+V8.5.1 now packages the 16 KB-aligned Android C++ shared runtime from NDK 27 with `libnode.so` and `libsingletick_runtime.so`. The GitHub Actions workflow rejects APKs that omit any of these files. The JNI loader now reports the failed library stage instead of only `IllegalStateException`.
+
+- Verified build: https://github.com/aizazq010/singletick-android/actions/runs/39637954240
+- Package ID: `com.singletick.v8.nodefix` (separate from both V8.4 and V8.5)
+- App label: **SingleTick V8.5.1 Node Fix**
+- Scope: only the **offline** Node crypto/timer/loopback smoke test; **Baileys and WhatsApp are not included**
+- Phone test: tap **Run offline Node runtime test**, wait 10–15 seconds, then tap **Read offline Node report**. Keep the existing app and session data intact.
+- Safety: the runtime is a pinned third-party binary, not independently audited; do not disable Play Protect to force installation.
+
+---
+
 # SingleTick V8.5 — Android native Node offline diagnostic
 
 **Build verified; phone runtime execution NOT YET verified.** This is an experimental standalone Android **runtime self-test** app. It is not a WhatsApp client.
