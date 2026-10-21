@@ -1,0 +1,58 @@
+name: SingleTick V8.5 native Node offline diagnostic APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+jobs:
+  native-node-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android platform, NDK and CMake
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Download pinned Android Node 24 release
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://github.com/fogtape/nodejs-mobile/releases/download/v24.22.0-0/nodejs-mobile-android-24.22.0-0.zip"
+          curl --fail --location --retry 3 --connect-timeout 30 --max-time 600 "$URL" -o /tmp/android-node-24.zip
+          echo "9b068f4ad4c755f26c04b31883c536f037a4831e6575847a699cdf5fa72dde25  /tmp/android-node-24.zip" | sha256sum -c -
+          python3 scripts/install_android_node.py /tmp/android-node-24.zip --sha256 9b068f4ad4c755f26c04b31883c536f037a4831e6575847a699cdf5fa72dde25
+      - name: Build native Node smoke APK
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+      - name: Verify APK package ID and JNI libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/debug -name '*.apk' -type f -print -quit)"
+          test -n "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee /tmp/singletick-v85-apk.txt
+          grep -Fq "package: name='com.singletick.v8.nodesmoke'" /tmp/singletick-v85-apk.txt
+          unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libnode.so'
+          unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libsingletick_runtime.so'
+          unzip -Z1 "$APK" | grep -Fxq 'assets/runtime-smoke.mjs'
+      - name: Upload experimental Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SingleTick-V8-5-Offline-Native-Node-Diagnostic-APK
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
