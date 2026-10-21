@@ -82,7 +82,11 @@ public final class RuntimeSmokeService extends Service {
                 int read;
                 while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
             }
-            if (!NativeNode.available()) throw new IllegalStateException("NativeLibraryUnavailable");
+            String loadError = NativeNode.loadError();
+            if (loadError != null) {
+                writeFailure(data, loadError);
+                return;
+            }
             int result = NativeNode.run(script, data, getCacheDir());
             if (result != 0 && !report.isFile())
                 writeFailure(data, "NodeExit" + result);
