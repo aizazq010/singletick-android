@@ -59,7 +59,7 @@ jobs:
           APK="$(find app/build/outputs/apk/debug -name '*.apk' -type f -print -quit)"
           test -n "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee /tmp/singletick-v85-apk.txt
-          grep -Fq "package: name='com.singletick.v8.nodesmoke'" /tmp/singletick-v85-apk.txt
+          grep -Fq "package: name='com.singletick.v8.nodefix'" /tmp/singletick-v85-apk.txt
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libnode.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libc++_shared.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libsingletick_runtime.so'
