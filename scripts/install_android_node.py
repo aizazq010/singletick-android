@@ -6,7 +6,7 @@ import argparse, hashlib, re, struct, sys, zipfile, stat
 APP = Path(__file__).resolve().parents[1] / "app"
 
 def check_elf(binary):
-    if len(binary) < 64 or binary[:4] != b"\\x7fELF" or binary[4:6] != b"\\x02\\x01":
+    if len(binary) < 64 or binary[:4] != b"\x7fELF" or binary[4:6] != b"\x02\x01":
         raise ValueError("Expected ELF64 little-endian native library")
     kind, arch = struct.unpack_from("<HH", binary, 16)
     if kind != 3 or arch != 183:
@@ -39,7 +39,7 @@ def install(zip_path, sha256):
         libs = []
         headers = []
         for item in z.infolist():
-            name = item.filename.replace("\\\\", "/")
+            name = item.filename.replace("\\", "/")
             parts = name.split("/")
             if item.is_dir():
                 continue
