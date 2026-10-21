@@ -4,7 +4,7 @@ android {
     namespace 'com.singletick.v8.foundation'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.singletick.v8.servicecheck'
+        applicationId 'com.singletick.v8.nodesmoke'
         minSdk 26
         targetSdk 35
         versionCode 5
