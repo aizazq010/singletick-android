@@ -3,6 +3,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.singletick.v8.foundation'
     compileSdk 35
+    ndkVersion '27.2.12479018'
     defaultConfig {
         applicationId 'com.singletick.v8.nodesmoke'
         minSdk 26
