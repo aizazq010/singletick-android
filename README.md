@@ -1,12 +1,19 @@
 # SingleTick Android — V8 cloud build
 
-**Status: experimental source/build project. Not a working WhatsApp client.**
+**Status: experimental source/build checkpoint. Not a functional WhatsApp client.**
 
-This private repository tracks SingleTick's Android packaging effort. The initial cloud build is a deliberately **UI-only, offline diagnostic APK**. It cannot pair WhatsApp, hold delivery receipts, or replace WhatsApp. Future transport integration requires a compatible Android Node native runtime, security review, and device verification.
+This private GitHub repository holds a minimal **UI-only diagnostic Android APK** for verifying the GitHub Actions Android build pipeline. It does not yet include the complete SingleTick V8.3 research project; that source remains in the previously provided archive.
 
-### What the first build proves
-It checks Android Gradle Plugin configuration, SDK compilation, Android app packaging, and produces a debug APK through GitHub Actions.
+The diagnostic APK **cannot** pair WhatsApp, receive messages, or hold delivery receipts. It uses no WhatsApp credentials or unofficial network protocol.
 
-**Security:** Do not commit WhatsApp `auth_info`, `state`, pairing codes, local tokens, message histories or phone numbers. This project has no credentials in its repository.
+### Cloud build
 
-The original full V8.3 research source is retained separately; this first repository commit is a reduced build checkpoint, not the full V8.3 transport engine.
+1. Open the **Actions** tab and choose **Android UI-only debug APK**.
+2. Open the latest successful run and download artifact **SingleTick-UI-only-debug-APK**.
+3. The APK is a build/environment check only. Do not test WhatsApp on it.
+
+### Next engineering gate
+
+Import and audit the complete V8.3 Android/Baileys source, then obtain a compatible Android ARM64 native Node runtime, compile an embedded-engine APK, and test registration + HOLD on a disposable device/account.
+
+**Security:** Never commit `auth_info`, WhatsApp `state`, pairing codes, message histories, tokens, real phone numbers or local secrets.
