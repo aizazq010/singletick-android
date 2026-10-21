@@ -4,11 +4,11 @@ android {
     namespace 'com.singletick.v8.foundation'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.singletick.v8.foundation'
+        applicationId 'com.singletick.v8.servicecheck'
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName '0.8.4-android-service-checkpoint'
+        versionCode 4
+        versionName '0.8.4-coexistence-install-check'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
