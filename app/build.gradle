@@ -5,11 +5,11 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
     defaultConfig {
-        applicationId 'com.singletick.v8.nodesmoke'
+        applicationId 'com.singletick.v8.nodefix'
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '0.8.5-offline-node-smoke'
+        versionCode 6
+        versionName '0.8.5.1-native-dependency-fix'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
