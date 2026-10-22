@@ -2,22 +2,34 @@
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
-  useMultiFileAuthState, Browsers, DisconnectReason
+  useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestWaWebVersion
 } from '@whiskeysockets/baileys'
 import pino from 'pino'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { normalizeStartConfig, needsRegistrationRestart, safeReason } from './link-policy.mjs'
+import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 
 const root = process.cwd()
 const reportFile = join(root, 'connection-report.json')
 const configFile = join(root, 'connection-config.json')
 const stopFile = join(root, 'stop-request')
 const authFolder = join(root, 'auth_info')
+const createdAt = Date.now()
+let milestone = 'initializing'
+let qrSeen = false
+let registrationSeen = false
+let pairingRequested = false
+let selectedVersion = 'not_selected'
 
 function report(phase, fields = {}) {
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
-  const safe = { schema: 1, version: '8.10', phase, updatedAt: new Date().toISOString() }
+  const safe = {
+    schema: 2, version: '8.10.1', phase, updatedAt: new Date().toISOString(),
+    elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
+    milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
+    waWebVersion: selectedVersion
+  }
   for (const [name, value] of Object.entries(fields)) {
     if (allowed.has(name) && (typeof value === 'string' || typeof value === 'number')) safe[name] = value
   }
@@ -67,16 +79,31 @@ try {
   finally { try { unlinkSync(configFile) } catch {} }
   const config = normalizeStartConfig(rawConfig)
   pairingPhone = config.mode === 'link' ? config.phone : ''
+  milestone = 'starting'
   report('starting')
   mkdirSync(authFolder, {recursive:true, mode: 0o700})
   const auth = await useMultiFileAuthState(authFolder)
   registered = !!auth.state.creds.registered
+  registrationSeen = registered
   if (config.mode === 'resume' && !registered) {
     report('resume_unavailable', {reason:'no_registered_session'})
     process.exit(2)
   }
   saveCreds = auth.saveCreds
+  // The bundled/default WA Web version may be stale. Fail closed rather than
+  // presenting a pairing code for a protocol version the server might reject.
+  milestone = 'checking_wa_web_version'
+  report('checking_wa_web_version')
+  const versionResponse = await Promise.race([
+    fetchLatestWaWebVersion(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('WaWebVersionLookupTimeout')), 12000))
+  ])
+  const waVersion = validatedWebVersion(versionResponse)
+  selectedVersion = readableWebVersion(waVersion)
+  milestone = 'wa_web_version_selected'
+  report('wa_web_version_selected')
   socket = makeWASocket({
+    version: waVersion,
     auth: auth.state,
     printQRInTerminal: false,
     browser: Browsers.ubuntu('Chrome'),
@@ -87,13 +114,21 @@ try {
     keepAliveIntervalMs: 25000,
     getMessage: async () => undefined
   })
-  report(registered ? 'connecting_saved_session' : 'waiting_for_pairing')
-  socket.ev.on('creds.update', auth.saveCreds)
+  milestone = registered ? 'connecting_saved_session' : 'waiting_for_pairing'
+  report(milestone)
+  socket.ev.on('creds.update', async () => {
+    registrationSeen = registrationSeen || Boolean(auth.state.creds.registered)
+    await auth.saveCreds()
+  })
   socket.ev.on('connection.update', async update => {
     if (ended || stopRequested) return
     try {
+      if (update.qr) qrSeen = true
+      registrationSeen = registrationSeen || Boolean(auth.state.creds.registered)
       if (config.mode === 'link' && !registered && update.qr && !startedPairing) {
         startedPairing = true
+        pairingRequested = true
+        milestone = 'requesting_pairing_code'
         report('requesting_pairing_code')
         // Server acknowledgement is NOT proof of successful registration.
         const code = await socket.requestPairingCode(pairingPhone)
@@ -105,15 +140,23 @@ try {
         }
         pairedCode = code
         pairingPhone = ''
+        milestone = 'pairing_code_ready'
         report('pairing_code_ready', { pairingCode: code })
       }
       if (update.connection === 'open') {
         pairedCode = ''
         pairingPhone = ''
         registered = true
+        registrationSeen = true
+        milestone = 'connected'
         report('connected')
       } else if (update.connection === 'close') {
         const closeCode = Number(update.lastDisconnect?.error?.output?.statusCode ?? -1)
+        // Only an allowlisted, non-sensitive detail about the transport's failure.
+        if (closeCode === 408 &&
+            String(update.lastDisconnect?.error?.message ?? '').includes('QR refs attempts ended')) {
+          milestone = 'qr_refs_exhausted'
+        }
         if (needsRegistrationRestart(closeCode, !!auth.state.creds.registered || registered)) {
           // Registration restart must be handled by a controlled new process,
           // not overlapping sockets in this diagnostic prototype.
@@ -127,7 +170,12 @@ try {
     }
   })
 } catch (error) {
-  report('failed', {reason: errorName(error)})
+  if (milestone === 'checking_wa_web_version') {
+    milestone = 'wa_web_version_lookup_failed'
+    report('failed', {reason: 'wa_web_version_lookup_failed'})
+  } else {
+    report('failed', {reason: errorName(error)})
+  }
   clearInterval(shutdownPoll)
   process.exitCode = 1
 }
