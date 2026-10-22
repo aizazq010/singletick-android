@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Package only npm dependency artifacts for offline Android module-import diagnostics."""
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PKG = ROOT / "engine-preflight"
+MODULES = PKG / "node_modules"
+SCRIPT = ROOT / "scripts" / "baileys-import-preflight.mjs"
+OUT = ROOT / "app" / "src" / "main" / "assets" / "baileys-preflight.zip"
+MAX_FILES = 25000
+MAX_SIZE = 160 * 1024 * 1024
+
+def main():
+    assert (MODULES / "@whiskeysockets/baileys/package.json").is_file(), "Baileys not installed"
+    assert SCRIPT.is_file(), "Import test script absent"
+    paths = []
+    total = 0
+    for file in sorted(MODULES.rglob("*")):
+        if file.is_symlink() or ".bin" in file.parts:
+            continue
+        if not file.is_file():
+            continue
+        rel = file.relative_to(PKG).as_posix()
+        if any(p in (".", "..") for p in rel.split("/")):
+            raise ValueError("Invalid dependency path")
+        size = file.stat().st_size
+        total += size
+        paths.append((file, rel))
+        if len(paths) > MAX_FILES or total > MAX_SIZE or size > 32*1024*1024:
+            raise ValueError("Dependency bundle exceeds Android extraction limits")
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(OUT, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=7) as archive:
+        archive.write(SCRIPT, "baileys-import-preflight.mjs")
+        for file, rel in paths:
+            archive.write(file, rel)
+    with zipfile.ZipFile(OUT) as verify:
+        required = ("baileys-import-preflight.mjs", "node_modules/@whiskeysockets/baileys/package.json")
+        for name in required:
+            if name not in verify.namelist():
+                raise ValueError("Missing file in output: " + name)
+    print("Created Android offline Baileys bundle:", len(paths)+1,
+          "files; expanded", total, "bytes; ZIP", OUT.stat().st_size, "bytes")
+
+if __name__ == "__main__":
+    try: main()
+    except (ValueError, AssertionError, OSError, zipfile.BadZipFile) as error:
+        print("BUNDLE REJECTED:", error, file=sys.stderr)
+        sys.exit(1)

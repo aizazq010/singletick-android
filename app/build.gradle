@@ -5,11 +5,11 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
     defaultConfig {
-        applicationId 'com.singletick.v8.nodefix'
+        applicationId 'com.singletick.v8.baileysprobe'
         minSdk 26
         targetSdk 35
-        versionCode 6
-        versionName '0.8.5.1-native-dependency-fix'
+        versionCode 7
+        versionName '0.8.7-baileys-offline'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

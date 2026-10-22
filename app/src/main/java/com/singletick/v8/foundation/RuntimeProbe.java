@@ -17,7 +17,12 @@ final class RuntimeProbe {
         try (java.io.InputStream stream = context.getAssets().open("runtime-smoke.mjs")) {
             bundle = stream.read() != -1;
         } catch (IOException ignored) { }
-        return "Android native Node library: " + (node ? "PRESENT" : "MISSING")
+        boolean baieBundle = false;
+        try (java.io.InputStream stream = context.getAssets().open("baileys-preflight.zip")) {
+            baieBundle = stream.read() != -1;
+        } catch (IOException ignored) { }
+        return "Baileys offline dependency bundle: " + (baieBundle ? "PRESENT" : "MISSING")
+                + "\nAndroid native Node library: " + (node ? "PRESENT" : "MISSING")
                 + "\nJNI bridge: " + (jni ? "PRESENT" : "MISSING")
                 + "\nC++ shared runtime: " + (cpp ? "PRESENT" : "MISSING")
                 + "\nOffline Node test script: " + (bundle ? "PRESENT" : "MISSING")
