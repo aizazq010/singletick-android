@@ -1,8 +1,8 @@
-name: SingleTick V8.9 WhatsApp link research APK
+name: SingleTick V8.10 WhatsApp link research APK
 on:
   push:
     branches:
-      - feature/v8-9-whatsapp-link-pilot
+      - feature/v8-10-link-resume-pilot
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,18 +58,22 @@ jobs:
           npm install --ignore-scripts --omit=dev --no-audit --no-fund
           cp ../scripts/baileys-import-preflight.mjs ./baileys-import-preflight.mjs
           node ./baileys-import-preflight.mjs
+      - name: Test V8.10 link session and resume policy
+        run: |
+          node --test scripts/tests/link-policy.test.mjs
+          node --check scripts/whatsapp-link-pilot.mjs
       - name: Package offline dependency ZIP asset
         run: python3 scripts/package_baileys_probe.py
-      - name: Compile V8.9 Android APK
+      - name: Compile V8.10 Android APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
-      - name: Verify V8.9 link pilot APK contents
+      - name: Verify V8.10 link pilot APK contents
         shell: bash
         run: |
           set -euo pipefail
           APK="$(find app/build/outputs/apk/debug -name '*.apk' -type f -print -quit)"
           test -n "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee /tmp/v87-apk-badging.txt
-          grep -Fq "package: name='com.singletick.v8.linkpilot'" /tmp/v87-apk-badging.txt
+          grep -Fq "package: name='com.singletick.v8.linkpilot10'" /tmp/v87-apk-badging.txt
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libnode.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libc++_shared.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libsingletick_runtime.so'
@@ -79,11 +83,12 @@ jobs:
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'node_modules/@whiskeysockets/baileys/package.json'
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'baileys-import-preflight.mjs'
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'whatsapp-link-pilot.mjs'
+          unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'link-policy.mjs'
           echo "Verified APK: package ID, 3 ARM64 native libs, offline Baileys dependency bundle"
-      - name: Upload V8.9 experimental APK
+      - name: Upload V8.10 experimental APK
         uses: actions/upload-artifact@v4
         with:
-          name: SingleTick-V8-9-Experimental-Link-Pilot-APK
+          name: SingleTick-V8-10-Experimental-Link-Resume-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7

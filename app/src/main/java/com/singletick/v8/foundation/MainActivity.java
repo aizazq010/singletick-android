@@ -140,12 +140,21 @@ public final class MainActivity extends Activity {
             if(status.has("closeCode")) explanation+="\nDisconnect status: "+status.optInt("closeCode",-1);
             if(status.has("reason")) explanation+="\nReason: "+status.optString("reason","unknown");
             if("restart_required".equals(phase))
-                explanation+="\nRegistration can trigger a restart. Close this pilot process, then start it again to resume the saved session. It may still fail.";
+                explanation+="\nRegistration restart required. Tap Resume saved session to try with retained credentials. Do not enter another linking code unless prompted.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.9 — WhatsApp status",explanation);
+            dialog("SingleTick V8.10 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
+        }
+    }
+    private void resumeSavedSession() {
+        Intent request = new Intent(this,WhatsAppLinkService.class).setAction(WhatsAppLinkService.RESUME);
+        try {
+            startForegroundService(request);
+            dialog("Resume requested", "The service will attempt the app-private saved session. No phone number or new pairing code is requested. If credentials are not yet registered, the report will say resume_unavailable.");
+        } catch (RuntimeException error) {
+            dialog("Unable to resume", error.getClass().getSimpleName());
         }
     }
     private void stopWhatsAppLink() {
@@ -169,7 +178,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.9 · Experimental WhatsApp linking pilot", 14, MUTE, false));
+        root.addView(text("V8.10 · Experimental WhatsApp linking pilot", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -270,7 +279,7 @@ public final class MainActivity extends Activity {
 
         root.addView(gap(12));
         root.addView(card("WHATSAPP LINKING · RESEARCH PILOT",
-            "Start a Baileys linked-device socket, request a phone-number pairing code and inspect its state. No HOLD receipts or chat interface is enabled in V8.9."));
+            "Start a Baileys linked-device socket, request a pairing code or resume an existing registered session. HOLD and chat features are not enabled."));
         Button startPair = new Button(this);
         startPair.setAllCaps(false);
         startPair.setText("Start WhatsApp pairing");
@@ -281,6 +290,11 @@ public final class MainActivity extends Activity {
         readPair.setText("Check WhatsApp connection status / code");
         readPair.setOnClickListener(v -> readWhatsAppStatus());
         root.addView(readPair);
+        Button resumePair = new Button(this);
+        resumePair.setAllCaps(false);
+        resumePair.setText("Resume saved session");
+        resumePair.setOnClickListener(v -> resumeSavedSession());
+        root.addView(resumePair);
         Button stopPair = new Button(this);
         stopPair.setAllCaps(false);
         stopPair.setText("Stop WhatsApp pairing service");
