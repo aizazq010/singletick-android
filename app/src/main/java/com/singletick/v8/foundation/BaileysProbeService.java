@@ -37,8 +37,8 @@ public final class BaileysProbeService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new Notification.Builder(this, CHANNEL)
-            .setContentTitle("SingleTick V8.7 · offline Baileys test")
-            .setContentText("Extracting dependencies and checking imports; no WhatsApp login")
+            .setContentTitle("SingleTick V8.8 · offline transport test")
+            .setContentText("Checking local WebSocket and private storage; no WhatsApp login")
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentIntent(open)
             .setOngoing(true)
@@ -59,7 +59,7 @@ public final class BaileysProbeService extends Service {
         try {
             if (!dir.exists() && !dir.mkdirs()) return;
             String safe = problem.replaceAll("[^A-Za-z0-9_.-]", "_");
-            String json = "{\"schema\":1,\"goal\":\"offline-baileys-import\",\"ok\":false,\"startupError\":\""
+            String json = "{\"schema\":1,\"goal\":\"offline-engine-transport\",\"ok\":false,\"startupError\":\""
                 + safe + "\"}\n";
             try (FileOutputStream out = new FileOutputStream(new File(dir, "baileys-import-report.json"))) {
                 out.write(json.getBytes(StandardCharsets.UTF_8));

@@ -97,7 +97,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.7 · Offline Baileys compatibility diagnostic", 14, MUTE, false));
+        root.addView(text("V8.8 · Offline transport and storage diagnostics", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -162,16 +162,16 @@ public final class MainActivity extends Activity {
         });
         root.addView(readNode);
         root.addView(gap(12));
-        root.addView(card("BAILEYS 7.0.0-rc14 · OFFLINE IMPORT TEST",
-            "Loads Baileys and its bundled dependencies in a separate Android process. No WhatsApp login, socket, messages, contacts or receipt changes."));
+        root.addView(card("BAILEYS · OFFLINE TRANSPORT AND STORAGE",
+            "Checks embedded Baileys imports, a local WebSocket echo/ping, timers and private storage. No WhatsApp accounts or external messages."));
         Button runBaileys = new Button(this);
         runBaileys.setAllCaps(false);
-        runBaileys.setText("Run offline Baileys import test");
+        runBaileys.setText("Run offline transport and storage test");
         runBaileys.setOnClickListener(v -> {
             Intent test = new Intent(this, BaileysProbeService.class).setAction(BaileysProbeService.RUN);
             try {
                 startForegroundService(test);
-                dialog("Baileys check requested", "The offline dependency import will run in a separate process. Read the report after the notification disappears. Do not link a WhatsApp account.");
+                dialog("Transport check requested", "The local-only WebSocket and private storage checks run in a separate process. Read the report after the notification disappears. No WhatsApp login.");
             } catch (RuntimeException e) {
                 dialog("Cannot start Baileys check", e.getClass().getSimpleName());
             }
@@ -179,17 +179,17 @@ public final class MainActivity extends Activity {
         root.addView(runBaileys);
         Button readBaileys = new Button(this);
         readBaileys.setAllCaps(false);
-        readBaileys.setText("Read offline Baileys report");
+        readBaileys.setText("Read offline transport report");
         readBaileys.setOnClickListener(v -> {
             java.io.File report = new java.io.File(getFilesDir(), "baileys-preflight/baileys-import-report.json");
             if (!report.isFile()) {
-                dialog("No report yet", "Run the offline Baileys test, then open this report.");
+                dialog("No report yet", "Run the offline transport test, then open this report.");
                 return;
             }
             try {
                 byte[] result = java.nio.file.Files.readAllBytes(report.toPath());
                 if (result.length > 8192) throw new java.io.IOException("Unexpected report length");
-                dialog("Offline Baileys report", new String(result, java.nio.charset.StandardCharsets.UTF_8));
+                dialog("Offline transport report", new String(result, java.nio.charset.StandardCharsets.UTF_8));
             } catch (Exception e) {
                 dialog("Cannot read Baileys report", e.getClass().getSimpleName());
             }

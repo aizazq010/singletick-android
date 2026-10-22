@@ -1,8 +1,8 @@
-name: SingleTick V8.7 Android Baileys offline import APK
+name: SingleTick V8.8 Android offline engine transport APK
 on:
   push:
     branches:
-      - feature/v8-7-android-baileys-offline
+      - feature/v8-8-engine-transport-probe
   workflow_dispatch:
 permissions:
   contents: read
@@ -60,16 +60,16 @@ jobs:
           node ./baileys-import-preflight.mjs
       - name: Package offline dependency ZIP asset
         run: python3 scripts/package_baileys_probe.py
-      - name: Compile V8.7 Android APK
+      - name: Compile V8.8 Android APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
-      - name: Verify Baileys probe APK contents
+      - name: Verify offline transport APK contents
         shell: bash
         run: |
           set -euo pipefail
           APK="$(find app/build/outputs/apk/debug -name '*.apk' -type f -print -quit)"
           test -n "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee /tmp/v87-apk-badging.txt
-          grep -Fq "package: name='com.singletick.v8.baileysprobe'" /tmp/v87-apk-badging.txt
+          grep -Fq "package: name='com.singletick.v8.transportprobe'" /tmp/v87-apk-badging.txt
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libnode.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libc++_shared.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libsingletick_runtime.so'
@@ -79,10 +79,10 @@ jobs:
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'node_modules/@whiskeysockets/baileys/package.json'
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'baileys-import-preflight.mjs'
           echo "Verified APK: package ID, 3 ARM64 native libs, offline Baileys dependency bundle"
-      - name: Upload V8.7 experimental APK
+      - name: Upload V8.8 experimental APK
         uses: actions/upload-artifact@v4
         with:
-          name: SingleTick-V8-7-Android-Baileys-Offline-Diagnostic
+          name: SingleTick-V8-8-Android-Transport-Offline-Diagnostic
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
