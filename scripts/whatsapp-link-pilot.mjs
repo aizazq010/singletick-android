@@ -8,16 +8,18 @@ import pino from 'pino'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { normalizeStartConfig, needsRegistrationRestart, safeReason } from './link-policy.mjs'
+import { createTimeoutTracker } from './timeout-diagnostics.mjs'
 
 const root = process.cwd()
 const reportFile = join(root, 'connection-report.json')
 const configFile = join(root, 'connection-config.json')
 const stopFile = join(root, 'stop-request')
 const authFolder = join(root, 'auth_info')
+const tracker = createTimeoutTracker()
 
 function report(phase, fields = {}) {
-  const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
-  const safe = { schema: 1, version: '8.10', phase, updatedAt: new Date().toISOString() }
+  const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'errorClass'])
+  const safe = { schema: 2, version: '8.10.1', phase, updatedAt: new Date().toISOString(), ...tracker.snapshot() }
   for (const [name, value] of Object.entries(fields)) {
     if (allowed.has(name) && (typeof value === 'string' || typeof value === 'number')) safe[name] = value
   }
@@ -67,15 +69,19 @@ try {
   finally { try { unlinkSync(configFile) } catch {} }
   const config = normalizeStartConfig(rawConfig)
   pairingPhone = config.mode === 'link' ? config.phone : ''
+  tracker.event('start')
   report('starting')
   mkdirSync(authFolder, {recursive:true, mode: 0o700})
   const auth = await useMultiFileAuthState(authFolder)
   registered = !!auth.state.creds.registered
+  tracker.registered(registered)
+  tracker.event('auth_loaded')
   if (config.mode === 'resume' && !registered) {
     report('resume_unavailable', {reason:'no_registered_session'})
     process.exit(2)
   }
   saveCreds = auth.saveCreds
+  tracker.event('socket_started')
   socket = makeWASocket({
     auth: auth.state,
     printQRInTerminal: false,
@@ -92,8 +98,12 @@ try {
   socket.ev.on('connection.update', async update => {
     if (ended || stopRequested) return
     try {
+      tracker.update()
+      if (update.connection === 'connecting') tracker.event('connecting')
+      if (update.qr) tracker.event('qr_seen')
       if (config.mode === 'link' && !registered && update.qr && !startedPairing) {
         startedPairing = true
+        tracker.event('pairing_requested')
         report('requesting_pairing_code')
         // Server acknowledgement is NOT proof of successful registration.
         const code = await socket.requestPairingCode(pairingPhone)
@@ -103,30 +113,36 @@ try {
           await finish('failed', { reason: 'invalid_pairing_code_response' })
           return
         }
+        tracker.event('pairing_code_issued')
         pairedCode = code
         pairingPhone = ''
         report('pairing_code_ready', { pairingCode: code })
       }
       if (update.connection === 'open') {
+        tracker.event('connection_open')
         pairedCode = ''
         pairingPhone = ''
         registered = true
         report('connected')
       } else if (update.connection === 'close') {
+        tracker.event('connection_closed')
         const closeCode = Number(update.lastDisconnect?.error?.output?.statusCode ?? -1)
+        const errorClass = errorName(update.lastDisconnect?.error)
         if (needsRegistrationRestart(closeCode, !!auth.state.creds.registered || registered)) {
           // Registration restart must be handled by a controlled new process,
           // not overlapping sockets in this diagnostic prototype.
-          await finish('restart_required', { closeCode: 515, reason: 'registration_restart' })
+          await finish('restart_required', { closeCode: 515, reason: 'registration_restart', errorClass })
           return
         }
-        await finish('disconnected', { closeCode, reason: safeReason(closeCode) })
+        await finish('disconnected', { closeCode, reason: safeReason(closeCode), errorClass })
       }
     } catch (error) {
+      tracker.event('local_error')
       await finish('failed', { reason: errorName(error) })
     }
   })
 } catch (error) {
+  tracker.event('local_error')
   report('failed', {reason: errorName(error)})
   clearInterval(shutdownPoll)
   process.exitCode = 1

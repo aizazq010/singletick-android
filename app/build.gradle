@@ -5,11 +5,11 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
     defaultConfig {
-        applicationId 'com.singletick.v8.linkpilot10'
+        applicationId 'com.singletick.v8.timeoutdiag'
         minSdk 26
         targetSdk 35
-        versionCode 10
-        versionName '0.8.10-link-resume-pilot'
+        versionCode 11
+        versionName '0.8.10.1-timeout-diagnostics'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

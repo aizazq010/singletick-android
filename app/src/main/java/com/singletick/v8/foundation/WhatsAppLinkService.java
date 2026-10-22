@@ -39,7 +39,7 @@ public final class WhatsAppLinkService extends Service {
             if (!dir.isDirectory() && !dir.mkdirs()) return;
             String p = phase.replaceAll("[^A-Za-z0-9_]", "_");
             String s = reason.replaceAll("[^A-Za-z0-9_]", "_");
-            String json = "{\"schema\":1,\"version\":\"8.10\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
+            String json = "{\"schema\":1,\"version\":\"8.10.1\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
             try (FileOutputStream out = new FileOutputStream(new File(dir, "connection-report.json"),false)) {
                 out.write(json.getBytes(StandardCharsets.UTF_8));
             }
@@ -80,7 +80,7 @@ public final class WhatsAppLinkService extends Service {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification note = new Notification.Builder(this,CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("SingleTick V8.10 · Experimental connection")
+            .setContentTitle("SingleTick V8.10.1 · Experimental connection")
             .setContentText("Linked-device pairing pilot; tap Stop to disconnect")
             .setOngoing(true)
             .setContentIntent(open)
@@ -161,6 +161,11 @@ public final class WhatsAppLinkService extends Service {
         } catch(Exception|UnsatisfiedLinkError error){
             writeStatus("failed",error.getClass().getSimpleName());
         } finally {
+            // Clear pending phone digits even if native runtime startup fails.
+            File config = new File(root, "connection-config.json");
+            if (config.exists() && !config.delete()) {
+                Log.w("SingleTick", "Cannot clear temporary link configuration");
+            }
             stopSelf();
         }
     }

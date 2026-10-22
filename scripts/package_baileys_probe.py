@@ -10,6 +10,7 @@ MODULES = PKG / "node_modules"
 SCRIPT = ROOT / "scripts" / "baileys-import-preflight.mjs"
 LINK_SCRIPT = ROOT / "scripts" / "whatsapp-link-pilot.mjs"
 POLICY_SCRIPT = ROOT / "scripts" / "link-policy.mjs"
+DIAGNOSTICS_SCRIPT = ROOT / "scripts" / "timeout-diagnostics.mjs"
 OUT = ROOT / "app" / "src" / "main" / "assets" / "baileys-preflight.zip"
 MAX_FILES = 25000
 MAX_SIZE = 160 * 1024 * 1024
@@ -19,6 +20,7 @@ def main():
     assert SCRIPT.is_file(), "Import test script absent"
     assert LINK_SCRIPT.is_file(), "Linking pilot script absent"
     assert POLICY_SCRIPT.is_file(), "Link policy script absent"
+    assert DIAGNOSTICS_SCRIPT.is_file(), "Timeout diagnostic helper absent"
     paths = []
     total = 0
     for file in sorted(MODULES.rglob("*")):
@@ -39,10 +41,11 @@ def main():
         archive.write(SCRIPT, "baileys-import-preflight.mjs")
         archive.write(LINK_SCRIPT, "whatsapp-link-pilot.mjs")
         archive.write(POLICY_SCRIPT, "link-policy.mjs")
+        archive.write(DIAGNOSTICS_SCRIPT, "timeout-diagnostics.mjs")
         for file, rel in paths:
             archive.write(file, rel)
     with zipfile.ZipFile(OUT) as verify:
-        required = ("baileys-import-preflight.mjs", "whatsapp-link-pilot.mjs", "link-policy.mjs", "node_modules/@whiskeysockets/baileys/package.json")
+        required = ("baileys-import-preflight.mjs", "whatsapp-link-pilot.mjs", "link-policy.mjs", "timeout-diagnostics.mjs", "node_modules/@whiskeysockets/baileys/package.json")
         for name in required:
             if name not in verify.namelist():
                 raise ValueError("Missing file in output: " + name)

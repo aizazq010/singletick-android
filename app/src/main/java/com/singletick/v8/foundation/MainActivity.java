@@ -139,15 +139,45 @@ public final class MainActivity extends Activity {
             }
             if(status.has("closeCode")) explanation+="\nDisconnect status: "+status.optInt("closeCode",-1);
             if(status.has("reason")) explanation+="\nReason: "+status.optString("reason","unknown");
+            if(status.has("lastStage")) explanation+="\nLast stage: "+status.optString("lastStage","unknown");
+            if(status.has("elapsedSeconds")) explanation+="\nElapsed: "+status.optInt("elapsedSeconds",0)+" seconds";
+            if(status.has("sawQr")) explanation+="\nQR offered: "+status.optBoolean("sawQr",false);
+            if(status.has("requestedCode")) explanation+="\nCode requested: "+status.optBoolean("requestedCode",false);
+            if(status.has("issuedCode")) explanation+="\nCode received: "+status.optBoolean("issuedCode",false);
+            if(status.has("connectedOnce")) explanation+="\nConnected once: "+status.optBoolean("connectedOnce",false);
+            if(status.has("errorClass")) explanation+="\nError class: "+status.optString("errorClass","unknown");
             if("restart_required".equals(phase))
                 explanation+="\nRegistration restart required. Tap Resume saved session to try with retained credentials. Do not enter another linking code unless prompted.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.10 — WhatsApp status",explanation);
+            dialog("SingleTick V8.10.1 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
     }
+    private void showSafeDiagnostic() {
+        java.io.File report = new java.io.File(getFilesDir(), "wa-pilot/connection-report.json");
+        if (!report.isFile()) {
+            dialog("No diagnosis", "First start a disposable-account connection and check its status.");
+            return;
+        }
+        try {
+            byte[] data = java.nio.file.Files.readAllBytes(report.toPath());
+            if (data.length > 4096) throw new java.io.IOException("UnexpectedReportSize");
+            JSONObject status = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
+            String[] safe = {"phase","closeCode","reason","errorClass","lastStage",
+                "elapsedSeconds","connectionUpdates","registeredAtStart",
+                "sawQr","requestedCode","issuedCode","connectedOnce"};
+            StringBuilder output = new StringBuilder("V8.10.1 troubleshooting report\n");
+            for (String key : safe) if (status.has(key)) output.append(key).append(": ")
+                    .append(status.opt(key)).append('\n');
+            output.append("\nThe linking code and phone number are deliberately omitted.");
+            dialog("Safe connection diagnostics", output.toString());
+        } catch (Exception error) {
+            dialog("Cannot read diagnostics", error.getClass().getSimpleName());
+        }
+    }
+
     private void resumeSavedSession() {
         Intent request = new Intent(this,WhatsAppLinkService.class).setAction(WhatsAppLinkService.RESUME);
         try {
@@ -178,7 +208,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.10 · Experimental WhatsApp linking pilot", 14, MUTE, false));
+        root.addView(text("V8.10.1 · Experimental WhatsApp linking pilot", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -290,6 +320,11 @@ public final class MainActivity extends Activity {
         readPair.setText("Check WhatsApp connection status / code");
         readPair.setOnClickListener(v -> readWhatsAppStatus());
         root.addView(readPair);
+        Button safeReport = new Button(this);
+        safeReport.setAllCaps(false);
+        safeReport.setText("Show safe timeout diagnostics");
+        safeReport.setOnClickListener(v -> showSafeDiagnostic());
+        root.addView(safeReport);
         Button resumePair = new Button(this);
         resumePair.setAllCaps(false);
         resumePair.setText("Resume saved session");
