@@ -1,0 +1,21 @@
+name: SingleTick V8.9 offline connection controller tests
+on:
+  push:
+    branches:
+      - feature/v8-9-connection-foundation
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  connection-state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Offline pairing-state unit tests (fake sockets only)
+        run: node --test engine-preflight/tests/connection-controller.test.mjs
+      - name: Check module syntax
+        run: node --check engine-preflight/connection-controller.mjs
