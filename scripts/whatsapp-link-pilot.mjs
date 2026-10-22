@@ -25,7 +25,7 @@ let selectedVersion = 'not_selected'
 function report(phase, fields = {}) {
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 2, version: '8.10.1', phase, updatedAt: new Date().toISOString(),
+    schema: 2, version: '8.10.2', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
     waWebVersion: selectedVersion

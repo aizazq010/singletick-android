@@ -149,11 +149,35 @@ public final class MainActivity extends Activity {
                 explanation+="\nRegistration restart required. Tap Resume saved session to try with retained credentials. Do not enter another linking code unless prompted.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.10.1 — WhatsApp status",explanation);
+            dialog("SingleTick V8.10.2 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
     }
+    private void showSafeConnectionReport() {
+        java.io.File report = new java.io.File(getFilesDir(), "wa-pilot/connection-report.json");
+        if (!report.isFile()) {
+            dialog("No connection report", "Start a test connection and check its status first.");
+            return;
+        }
+        try {
+            byte[] data = java.nio.file.Files.readAllBytes(report.toPath());
+            if (data.length > 4096) throw new java.io.IOException("UnexpectedReportSize");
+            JSONObject status = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
+            String[] safeKeys = {"phase", "closeCode", "reason", "elapsedSeconds",
+                "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "waWebVersion"};
+            StringBuilder output = new StringBuilder("V8.10.2 safe linking diagnostics\n");
+            for (String key : safeKeys) {
+                if (status.has(key)) output.append(key).append(": ")
+                    .append(status.opt(key)).append('\n');
+            }
+            output.append("\nPairing code, phone number and session keys are intentionally omitted.");
+            dialog("Safe connection diagnostics", output.toString());
+        } catch (Exception error) {
+            dialog("Cannot read diagnostics", error.getClass().getSimpleName());
+        }
+    }
+
     private void resumeSavedSession() {
         Intent request = new Intent(this,WhatsAppLinkService.class).setAction(WhatsAppLinkService.RESUME);
         try {
@@ -184,7 +208,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.10.1 · Web-version-aware linking pilot", 14, MUTE, false));
+        root.addView(text("V8.10.2 · Web-version-aware linking pilot", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -296,6 +320,11 @@ public final class MainActivity extends Activity {
         readPair.setText("Check WhatsApp connection status / code");
         readPair.setOnClickListener(v -> readWhatsAppStatus());
         root.addView(readPair);
+        Button safeReport = new Button(this);
+        safeReport.setAllCaps(false);
+        safeReport.setText("Show safe connection diagnostics");
+        safeReport.setOnClickListener(v -> showSafeConnectionReport());
+        root.addView(safeReport);
         Button resumePair = new Button(this);
         resumePair.setAllCaps(false);
         resumePair.setText("Resume saved session");
