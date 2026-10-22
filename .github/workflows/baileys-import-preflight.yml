@@ -1,0 +1,31 @@
+name: SingleTick V8.6 Baileys offline dependency preflight
+on:
+  push:
+    branches:
+      - feature/v8-6-baileys-import-preflight
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned direct dependencies (no lifecycle scripts)
+        working-directory: engine-preflight
+        run: npm install --ignore-scripts --omit=dev --no-audit --no-fund
+      - name: Verify Baileys can be imported without starting a socket
+        working-directory: engine-preflight
+        run: node ../scripts/baileys-import-preflight.mjs
+      - name: Save dependency preflight report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SingleTick-V8-6-Baileys-Offline-Preflight
+          path: engine-preflight/baileys-import-report.json
+          if-no-files-found: warn
+          retention-days: 7

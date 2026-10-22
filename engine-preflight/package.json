@@ -1,0 +1,11 @@
+{
+  "name": "singletick-offline-baileys-preflight",
+  "version": "0.8.6",
+  "private": true,
+  "type": "module",
+  "description": "Offline test only; no WhatsApp connection",
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "pino": "9.5.0"
+  }
+}
