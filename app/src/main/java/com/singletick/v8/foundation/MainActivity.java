@@ -14,6 +14,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
+import android.text.InputType;
+import org.json.JSONObject;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -85,6 +88,75 @@ public final class MainActivity extends Activity {
         stopService(new Intent(this, EngineMonitorService.class));
         dialog("Monitor stopped", "The Android service has been asked to stop. No WhatsApp connection was involved.");
     }
+
+    private void startWhatsAppLink() {
+        EditText phone = new EditText(this);
+        phone.setInputType(InputType.TYPE_CLASS_PHONE);
+        phone.setSingleLine(true);
+        phone.setHint("Country code + number, digits only");
+        LinearLayout frame = new LinearLayout(this);
+        frame.setPadding(dp(20),dp(8),dp(20),dp(5));
+        frame.addView(phone,new LinearLayout.LayoutParams(-1,-2));
+        new AlertDialog.Builder(this)
+            .setTitle("Experimental WhatsApp pairing")
+            .setMessage("Use a disposable test account only. Keep official WhatsApp online while linking. Unofficial Baileys clients may be disconnected or restricted.")
+            .setView(frame)
+            .setNegativeButton("Cancel", (d,i)->d.dismiss())
+            .setPositiveButton("Start", (d,i)->{
+                String digits=phone.getText().toString().trim();
+                if(!digits.matches("[1-9][0-9]{7,14}")) {
+                    dialog("Invalid format","Enter your international phone number using only digits (8–15 digits, no + or spaces).");
+                    return;
+                }
+                Intent request=new Intent(this,WhatsAppLinkService.class)
+                    .setAction(WhatsAppLinkService.START)
+                    .putExtra(WhatsAppLinkService.PHONE,digits);
+                try {
+                    startForegroundService(request);
+                    dialog("Pairing requested","Tap Check WhatsApp connection status. A private linking code appears when available. In WhatsApp, open Linked devices → Link with phone number.");
+                } catch(RuntimeException error){
+                    dialog("Unable to start pairing",error.getClass().getSimpleName());
+                }
+            }).show();
+    }
+    private void readWhatsAppStatus() {
+        java.io.File report=new java.io.File(getFilesDir(),"wa-pilot/connection-report.json");
+        if(!report.isFile()) {
+            dialog("No connection report","Tap Start WhatsApp pairing and then check again.");
+            return;
+        }
+        try {
+            byte[] data=java.nio.file.Files.readAllBytes(report.toPath());
+            if(data.length>4096)throw new java.io.IOException("UnexpectedReportSize");
+            JSONObject status=new JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8));
+            String phase=status.optString("phase","unknown");
+            String code=status.optString("pairingCode","");
+            String explanation="State: "+phase;
+            if(!code.isEmpty()) {
+                explanation+="\n\nWhatsApp linking code: "+code+
+                    "\n\nEnter this code in WhatsApp → Linked devices → Link with phone number."+
+                    "\n\nKeep this code private. Do not share screenshots showing the code.";
+            }
+            if(status.has("closeCode")) explanation+="\nDisconnect status: "+status.optInt("closeCode",-1);
+            if(status.has("reason")) explanation+="\nReason: "+status.optString("reason","unknown");
+            if("restart_required".equals(phase))
+                explanation+="\nRegistration can trigger a restart. Close this pilot process, then start it again to resume the saved session. It may still fail.";
+            if("connected".equals(phase))
+                explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
+            dialog("SingleTick V8.9 — WhatsApp status",explanation);
+        } catch(Exception error) {
+            dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
+        }
+    }
+    private void stopWhatsAppLink() {
+        try {
+            startService(new Intent(this,WhatsAppLinkService.class).setAction(WhatsAppLinkService.STOP));
+            dialog("Stop requested","The dedicated messaging engine has been asked to close and save credentials. Check its status to confirm.");
+        } catch(RuntimeException error){
+            dialog("Stop request failed",error.getClass().getSimpleName());
+        }
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(BG);
@@ -97,13 +169,13 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.8 · Offline transport and storage diagnostics", 14, MUTE, false));
+        root.addView(text("V8.9 · Experimental WhatsApp linking pilot", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
-        root.addView(card("WhatsApp transport · DISABLED", "Baileys is packaged only for an offline module-import test. Chats, media, pairing and HOLD are unavailable."));
+        root.addView(card("WhatsApp link pilot · EXPERIMENTAL", "Baileys pairing can be started only by you. This build does not yet show chats, send messages or implement selective HOLD."));
         root.addView(gap(12));
-        root.addView(card("Privacy", "No contacts, WhatsApp sessions, messages or account data are accessed. This APK only reads the Android connectivity status."));
+        root.addView(card("Account security", "Use only a disposable test WhatsApp account. Sessions remain in app-private storage. Uninstalling the app deletes that storage. Do not share pairing codes or status screenshots containing them."));
 
         root.addView(gap(15));
         Button start = new Button(this);
@@ -195,8 +267,27 @@ public final class MainActivity extends Activity {
             }
         });
         root.addView(readBaileys);
+
+        root.addView(gap(12));
+        root.addView(card("WHATSAPP LINKING · RESEARCH PILOT",
+            "Start a Baileys linked-device socket, request a phone-number pairing code and inspect its state. No HOLD receipts or chat interface is enabled in V8.9."));
+        Button startPair = new Button(this);
+        startPair.setAllCaps(false);
+        startPair.setText("Start WhatsApp pairing");
+        startPair.setOnClickListener(v -> startWhatsAppLink());
+        root.addView(startPair);
+        Button readPair = new Button(this);
+        readPair.setAllCaps(false);
+        readPair.setText("Check WhatsApp connection status / code");
+        readPair.setOnClickListener(v -> readWhatsAppStatus());
+        root.addView(readPair);
+        Button stopPair = new Button(this);
+        stopPair.setAllCaps(false);
+        stopPair.setText("Stop WhatsApp pairing service");
+        stopPair.setOnClickListener(v -> stopWhatsAppLink());
+        root.addView(stopPair);
         root.addView(gap(18));
-        root.addView(text("Test only: opening this screen does not start a messaging engine or delay WhatsApp delivery receipts.", 12, MUTE, false));
+        root.addView(text("Connection starts only when you request pairing. Receipt withholding and message handling are not active in this version.", 12, MUTE, false));
         setContentView(scroll);
     }
 }

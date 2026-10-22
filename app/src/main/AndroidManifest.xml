@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
-        android:label="SingleTick V8.8 Transport Test"
+        android:label="SingleTick V8.9 Link Pilot"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:theme="@android:style/Theme.Material.NoActionBar"
@@ -33,5 +33,10 @@
             android:process=":baileysprobe"
             android:foregroundServiceType="shortService"
             android:stopWithTask="false"/>
+        <service android:name=".WhatsAppLinkService"
+            android:exported="false"
+            android:process=":whatsapppilot"
+            android:foregroundServiceType="remoteMessaging"
+            android:stopWithTask="false" />
     </application>
 </manifest>

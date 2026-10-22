@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "engine-preflight"
 MODULES = PKG / "node_modules"
 SCRIPT = ROOT / "scripts" / "baileys-import-preflight.mjs"
+LINK_SCRIPT = ROOT / "scripts" / "whatsapp-link-pilot.mjs"
 OUT = ROOT / "app" / "src" / "main" / "assets" / "baileys-preflight.zip"
 MAX_FILES = 25000
 MAX_SIZE = 160 * 1024 * 1024
@@ -15,6 +16,7 @@ MAX_SIZE = 160 * 1024 * 1024
 def main():
     assert (MODULES / "@whiskeysockets/baileys/package.json").is_file(), "Baileys not installed"
     assert SCRIPT.is_file(), "Import test script absent"
+    assert LINK_SCRIPT.is_file(), "Linking pilot script absent"
     paths = []
     total = 0
     for file in sorted(MODULES.rglob("*")):
@@ -33,10 +35,11 @@ def main():
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(OUT, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=7) as archive:
         archive.write(SCRIPT, "baileys-import-preflight.mjs")
+        archive.write(LINK_SCRIPT, "whatsapp-link-pilot.mjs")
         for file, rel in paths:
             archive.write(file, rel)
     with zipfile.ZipFile(OUT) as verify:
-        required = ("baileys-import-preflight.mjs", "node_modules/@whiskeysockets/baileys/package.json")
+        required = ("baileys-import-preflight.mjs", "whatsapp-link-pilot.mjs", "node_modules/@whiskeysockets/baileys/package.json")
         for name in required:
             if name not in verify.namelist():
                 raise ValueError("Missing file in output: " + name)
