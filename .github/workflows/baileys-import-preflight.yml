@@ -20,7 +20,9 @@ jobs:
         run: npm install --ignore-scripts --omit=dev --no-audit --no-fund
       - name: Verify Baileys can be imported without starting a socket
         working-directory: engine-preflight
-        run: node ../scripts/baileys-import-preflight.mjs
+        run: |
+          cp ../scripts/baileys-import-preflight.mjs ./baileys-import-preflight.mjs
+          node ./baileys-import-preflight.mjs
       - name: Save dependency preflight report
         if: always()
         uses: actions/upload-artifact@v4
