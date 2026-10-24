@@ -139,6 +139,7 @@ public final class MainActivity extends Activity {
             }
             if(status.has("closeCode")) explanation+="\nDisconnect status: "+status.optInt("closeCode",-1);
             if(status.has("reason")) explanation+="\nReason: "+status.optString("reason","unknown");
+            if(status.has("engineVersion")) explanation+="\nEngine: Baileys "+status.optString("engineVersion","");
             if(status.has("waWebVersion")) explanation+="\nWA Web version: "+status.optString("waWebVersion","");
             if(status.has("milestone")) explanation+="\nLast milestone: "+status.optString("milestone","");
             if(status.has("elapsedSeconds")) explanation+="\nElapsed: "+status.optLong("elapsedSeconds",0)+" seconds";
@@ -149,7 +150,7 @@ public final class MainActivity extends Activity {
                 explanation+="\nRegistration restart required. Tap Resume saved session to try with retained credentials. Do not enter another linking code unless prompted.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.10.2 — WhatsApp status",explanation);
+            dialog("SingleTick V8.11 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -165,8 +166,8 @@ public final class MainActivity extends Activity {
             if (data.length > 4096) throw new java.io.IOException("UnexpectedReportSize");
             JSONObject status = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
             String[] safeKeys = {"phase", "closeCode", "reason", "elapsedSeconds",
-                "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "waWebVersion"};
-            StringBuilder output = new StringBuilder("V8.10.2 safe linking diagnostics\n");
+                "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "waWebVersion", "engineVersion"};
+            StringBuilder output = new StringBuilder("V8.11 safe pairing diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
@@ -208,7 +209,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.10.2 · Web-version-aware linking pilot", 14, MUTE, false));
+        root.addView(text("V8.11 · Legacy Baileys pairing comparison", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));

@@ -1,11 +1,11 @@
 {
   "name": "singletick-offline-baileys-preflight",
-  "version": "0.8.6",
+  "version": "0.8.11",
   "private": true,
   "type": "module",
-  "description": "Offline test only; no WhatsApp connection",
+  "description": "Experimental isolated Android Baileys 6.7.23 pairing comparison; offline preflight first",
   "dependencies": {
-    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "@whiskeysockets/baileys": "6.7.23",
     "pino": "9.5.0"
   }
 }

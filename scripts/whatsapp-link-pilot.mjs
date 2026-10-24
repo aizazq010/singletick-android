@@ -1,4 +1,4 @@
-// SingleTick V8.10 — experimental phone-only WhatsApp linking.
+// SingleTick V8.11 — isolated Baileys 6.7.23 pairing compatibility test.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -25,10 +25,10 @@ let selectedVersion = 'not_selected'
 function report(phase, fields = {}) {
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 2, version: '8.10.2', phase, updatedAt: new Date().toISOString(),
+    schema: 2, version: '8.11', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
-    waWebVersion: selectedVersion
+    waWebVersion: selectedVersion, engineVersion: '6.7.23'
   }
   for (const [name, value] of Object.entries(fields)) {
     if (allowed.has(name) && (typeof value === 'string' || typeof value === 'number')) safe[name] = value
@@ -98,6 +98,9 @@ try {
     fetchLatestWaWebVersion(),
     new Promise((_, reject) => setTimeout(() => reject(new Error('WaWebVersionLookupTimeout')), 12000))
   ])
+  if (versionResponse?.isLatest !== true || versionResponse?.error) {
+    throw new Error('WaWebVersionLookupUnverified')
+  }
   const waVersion = validatedWebVersion(versionResponse)
   selectedVersion = readableWebVersion(waVersion)
   milestone = 'wa_web_version_selected'
@@ -153,6 +156,7 @@ try {
       } else if (update.connection === 'close') {
         const closeCode = Number(update.lastDisconnect?.error?.output?.statusCode ?? -1)
         // Only an allowlisted, non-sensitive detail about the transport's failure.
+        if (closeCode === 401 && !qrSeen) milestone = 'rejected_before_qr'
         if (closeCode === 408 &&
             String(update.lastDisconnect?.error?.message ?? '').includes('QR refs attempts ended')) {
           milestone = 'qr_refs_exhausted'

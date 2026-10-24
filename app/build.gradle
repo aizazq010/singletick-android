@@ -5,11 +5,11 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
     defaultConfig {
-        applicationId 'com.singletick.v8.linkdiag102'
+        applicationId 'com.singletick.v8.baileys623'
         minSdk 26
         targetSdk 35
-        versionCode 12
-        versionName '0.8.10.2-waweb-408-diagnostics'
+        versionCode 13
+        versionName '0.8.11-baileys-6.7.23-comparison'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
