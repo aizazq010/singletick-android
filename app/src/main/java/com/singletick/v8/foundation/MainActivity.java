@@ -89,35 +89,41 @@ public final class MainActivity extends Activity {
         dialog("Monitor stopped", "The Android service has been asked to stop. No WhatsApp connection was involved.");
     }
 
-    private void startWhatsAppLink() {
-        EditText phone = new EditText(this);
-        phone.setInputType(InputType.TYPE_CLASS_PHONE);
-        phone.setSingleLine(true);
-        phone.setHint("Country code + number, digits only");
-        LinearLayout frame = new LinearLayout(this);
-        frame.setPadding(dp(20),dp(8),dp(20),dp(5));
-        frame.addView(phone,new LinearLayout.LayoutParams(-1,-2));
+    private void startQrLink() {
         new AlertDialog.Builder(this)
-            .setTitle("Experimental WhatsApp pairing")
-            .setMessage("Use a disposable test account only. Keep official WhatsApp online while linking. Unofficial Baileys clients may be disconnected or restricted.")
-            .setView(frame)
+            .setTitle("Temporary PC QR display")
+            .setMessage("Use a disposable WhatsApp account and a trusted home Wi-Fi network. Your phone and PC must be on the same Wi-Fi. The PC will display a temporary QR from this phone; no session keys are sent to the PC. Stop the service when finished. Never share the temporary QR page publicly.")
             .setNegativeButton("Cancel", (d,i)->d.dismiss())
-            .setPositiveButton("Start", (d,i)->{
-                String digits=phone.getText().toString().trim();
-                if(!digits.matches("[1-9][0-9]{7,14}")) {
-                    dialog("Invalid format","Enter your international phone number using only digits (8–15 digits, no + or spaces).");
-                    return;
-                }
+            .setPositiveButton("Start QR test", (d,i)->{
                 Intent request=new Intent(this,WhatsAppLinkService.class)
                     .setAction(WhatsAppLinkService.START)
-                    .putExtra(WhatsAppLinkService.PHONE,digits);
+                    .putExtra(WhatsAppLinkService.MODE,"qr");
                 try {
                     startForegroundService(request);
-                    dialog("Pairing requested","Tap Check WhatsApp connection status. A private linking code appears when available. In WhatsApp, open Linked devices → Link with phone number.");
-                } catch(RuntimeException error){
-                    dialog("Unable to start pairing",error.getClass().getSimpleName());
+                    dialog("QR service requested","Wait a few seconds, then tap Check WhatsApp connection status / QR URL or Copy PC QR URL. Open the URL on your PC while both devices use the same trusted Wi-Fi. Scan the displayed QR with WhatsApp on your phone.");
+                } catch(RuntimeException error) {
+                    dialog("Unable to start QR test",error.getClass().getSimpleName());
                 }
             }).show();
+    }
+    private void copyPcQrUrl() {
+        java.io.File report=new java.io.File(getFilesDir(),"wa-pilot/connection-report.json");
+        if(!report.isFile()) { dialog("No QR URL yet","Start the QR test and check again."); return; }
+        try {
+            byte[] data=java.nio.file.Files.readAllBytes(report.toPath());
+            if(data.length>4096) throw new java.io.IOException("UnexpectedReportSize");
+            JSONObject status=new JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8));
+            String url=status.optString("pcQrUrl","");
+            if(!url.startsWith("http://")) {
+                dialog("QR URL unavailable","Make sure the phone and PC are on the same trusted Wi-Fi, then check the connection status for any local display error.");
+                return;
+            }
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Temporary SingleTick QR URL",url));
+            dialog("PC URL copied","Paste the temporary private URL into your PC browser. It stays live only while the Android QR pairing service runs. Treat it like a password and don't post it publicly.");
+        } catch(Exception error) {
+            dialog("Cannot copy QR URL",error.getClass().getSimpleName());
+        }
     }
     private void readWhatsAppStatus() {
         java.io.File report=new java.io.File(getFilesDir(),"wa-pilot/connection-report.json");
@@ -140,6 +146,7 @@ public final class MainActivity extends Activity {
             if(status.has("closeCode")) explanation+="\nDisconnect status: "+status.optInt("closeCode",-1);
             if(status.has("reason")) explanation+="\nReason: "+status.optString("reason","unknown");
             if(status.has("engineVersion")) explanation+="\nEngine: Baileys "+status.optString("engineVersion","");
+            if(status.has("pcQrUrl")) explanation+="\n\nPRIVATE PC QR PAGE: "+status.optString("pcQrUrl","")+"\nDo not share this URL publicly. It is a temporary pairing secret.";
             if(status.has("waWebVersion")) explanation+="\nWA Web version: "+status.optString("waWebVersion","");
             if(status.has("milestone")) explanation+="\nLast milestone: "+status.optString("milestone","");
             if(status.has("elapsedSeconds")) explanation+="\nElapsed: "+status.optLong("elapsedSeconds",0)+" seconds";
@@ -150,7 +157,7 @@ public final class MainActivity extends Activity {
                 explanation+="\nRegistration restart required. Tap Resume saved session to try with retained credentials. Do not enter another linking code unless prompted.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.11 — WhatsApp status",explanation);
+            dialog("SingleTick V8.12 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -165,9 +172,9 @@ public final class MainActivity extends Activity {
             byte[] data = java.nio.file.Files.readAllBytes(report.toPath());
             if (data.length > 4096) throw new java.io.IOException("UnexpectedReportSize");
             JSONObject status = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
-            String[] safeKeys = {"phase", "closeCode", "reason", "elapsedSeconds",
+            String[] safeKeys = {"phase", "closeCode", "reason", "elapsedSeconds", "pairingMode",
                 "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "waWebVersion", "engineVersion"};
-            StringBuilder output = new StringBuilder("V8.11 safe pairing diagnostics\n");
+            StringBuilder output = new StringBuilder("V8.12 safe QR diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
@@ -209,13 +216,13 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.11 · Legacy Baileys pairing comparison", 14, MUTE, false));
+        root.addView(text("V8.12 · Temporary PC QR pairing test", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
         root.addView(card("WhatsApp link pilot · EXPERIMENTAL", "Baileys pairing can be started only by you. This build does not yet show chats, send messages or implement selective HOLD."));
         root.addView(gap(12));
-        root.addView(card("Account security", "Use only a disposable test WhatsApp account. Sessions remain in app-private storage. Uninstalling the app deletes that storage. Do not share pairing codes or status screenshots containing them."));
+        root.addView(card("Account security", "Use a disposable test WhatsApp account and trusted local Wi-Fi only. Private credentials stay on the phone. The temporary PC QR URL is sensitive; do not share it publicly. Uninstalling removes saved sessions."));
 
         root.addView(gap(15));
         Button start = new Button(this);
@@ -310,15 +317,20 @@ public final class MainActivity extends Activity {
 
         root.addView(gap(12));
         root.addView(card("WHATSAPP LINKING · RESEARCH PILOT",
-            "Start a Baileys linked-device socket, request a pairing code or resume an existing registered session. HOLD and chat features are not enabled."));
+            "Show a live QR on your PC through your phone's private Wi-Fi address. WhatsApp credentials stay on the phone. No chat or HOLD features yet."));
         Button startPair = new Button(this);
         startPair.setAllCaps(false);
-        startPair.setText("Start WhatsApp pairing");
-        startPair.setOnClickListener(v -> startWhatsAppLink());
+        startPair.setText("Start QR pairing (PC display)");
+        startPair.setOnClickListener(v -> startQrLink());
         root.addView(startPair);
+        Button copyQr = new Button(this);
+        copyQr.setAllCaps(false);
+        copyQr.setText("Copy PC QR URL");
+        copyQr.setOnClickListener(v -> copyPcQrUrl());
+        root.addView(copyQr);
         Button readPair = new Button(this);
         readPair.setAllCaps(false);
-        readPair.setText("Check WhatsApp connection status / code");
+        readPair.setText("Check WhatsApp connection status / QR URL");
         readPair.setOnClickListener(v -> readWhatsAppStatus());
         root.addView(readPair);
         Button safeReport = new Button(this);

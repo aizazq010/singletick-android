@@ -27,6 +27,7 @@ public final class WhatsAppLinkService extends Service {
     static final String RESUME = "com.singletick.v8.WHATSAPP_PILOT_RESUME";
     static final String STOP = "com.singletick.v8.WHATSAPP_PILOT_STOP";
     static final String PHONE = "phone_digits";
+    static final String MODE = "pairing_mode";
     private static final int ID = 409;
     private static final String CHANNEL = "singletick_whatsapp_pilot";
     private boolean attempted = false;
@@ -39,7 +40,7 @@ public final class WhatsAppLinkService extends Service {
             if (!dir.isDirectory() && !dir.mkdirs()) return;
             String p = phase.replaceAll("[^A-Za-z0-9_]", "_");
             String s = reason.replaceAll("[^A-Za-z0-9_]", "_");
-            String json = "{\"schema\":1,\"version\":\"8.11\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
+            String json = "{\"schema\":1,\"version\":\"8.12\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
             try (FileOutputStream out = new FileOutputStream(new File(dir, "connection-report.json"),false)) {
                 out.write(json.getBytes(StandardCharsets.UTF_8));
             }
@@ -64,8 +65,9 @@ public final class WhatsAppLinkService extends Service {
         }
         boolean resume = RESUME.equals(intent.getAction());
         if ((!START.equals(intent.getAction()) && !resume) || attempted) return START_NOT_STICKY;
-        String phone = resume ? null : intent.getStringExtra(PHONE);
-        if (!resume && (phone == null || !phone.matches("[1-9][0-9]{7,14}"))) {
+        boolean qrMode = !resume && "qr".equals(intent.getStringExtra(MODE));
+        String phone = (resume || qrMode) ? null : intent.getStringExtra(PHONE);
+        if (!resume && !qrMode && (phone == null || !phone.matches("[1-9][0-9]{7,14}"))) {
             writeStatus("failed","invalid_phone");
             stopSelf(); return START_NOT_STICKY;
         }
@@ -80,7 +82,7 @@ public final class WhatsAppLinkService extends Service {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification note = new Notification.Builder(this,CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("SingleTick V8.11 · Legacy engine test")
+            .setContentTitle("SingleTick V8.12 · QR link research")
             .setContentText("Linked-device pairing pilot; tap Stop to disconnect")
             .setOngoing(true)
             .setContentIntent(open)
@@ -95,7 +97,7 @@ public final class WhatsAppLinkService extends Service {
             stopSelf();return START_NOT_STICKY;
         }
         final String validatedPhone=phone;
-        new Thread(()->runEngine(validatedPhone,resume),"singletick-whatsapp-pilot").start();
+        new Thread(()->runEngine(validatedPhone,resume,qrMode),"singletick-whatsapp-pilot").start();
         return START_NOT_STICKY;
     }
     private void unpack(File root) throws Exception {
@@ -139,7 +141,7 @@ public final class WhatsAppLinkService extends Service {
                 ||!new File(root,"node_modules/@whiskeysockets/baileys/package.json").isFile())
             throw new java.io.IOException("BundleIncomplete");
     }
-    private void runEngine(String phone, boolean resume) {
+    private void runEngine(String phone, boolean resume, boolean qrMode) {
         File root=dataDir();
         try {
             if(!root.isDirectory()&&!root.mkdirs())throw new java.io.IOException("CannotCreateAppData");
@@ -150,7 +152,9 @@ public final class WhatsAppLinkService extends Service {
             String loadError=NativeNode.loadError();
             if(loadError!=null) {writeStatus("failed",loadError);return;}
             // Config is app-private, short lived and deleted by the Node entrypoint.
-            String config=resume ? "{\"mode\":\"resume\"}\n" : "{\"mode\":\"link\",\"phone\":\""+phone+"\"}\n";
+            String config=resume ? "{\"mode\":\"resume\"}\n" :
+                qrMode ? "{\"mode\":\"qr\"}\n" :
+                "{\"mode\":\"link\",\"phone\":\""+phone+"\"}\n";
             try(FileOutputStream out=new FileOutputStream(new File(root,"connection-config.json"),false)){
                 out.write(config.getBytes(StandardCharsets.UTF_8));
             }

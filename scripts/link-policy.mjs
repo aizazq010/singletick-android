@@ -2,6 +2,7 @@
 export function normalizeStartConfig(value) {
   if (!value || typeof value !== 'object') throw new TypeError('InvalidConfig')
   if (value.mode === 'resume') return { mode: 'resume' }
+  if (value.mode === 'qr') return { mode: 'qr' }
   if (value.mode !== 'link' || typeof value.phone !== 'string' ||
       !/^[1-9][0-9]{7,14}$/.test(value.phone)) throw new TypeError('InvalidPhoneOrMode')
   return { mode: 'link', phone: value.phone }

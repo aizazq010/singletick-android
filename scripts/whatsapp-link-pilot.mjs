@@ -1,4 +1,4 @@
-// SingleTick V8.11 — isolated Baileys 6.7.23 pairing compatibility test.
+// SingleTick V8.12 — isolated one-time local-WiFi QR pairing test.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsS
 import { join } from 'node:path'
 import { normalizeStartConfig, needsRegistrationRestart, safeReason } from './link-policy.mjs'
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
+import { startQrDisplay } from './qr-display.mjs'
 
 const root = process.cwd()
 const reportFile = join(root, 'connection-report.json')
@@ -21,18 +22,22 @@ let qrSeen = false
 let registrationSeen = false
 let pairingRequested = false
 let selectedVersion = 'not_selected'
+let pairingMode = 'unknown'
+let qrDisplay = null
+let qrDisplayUrl = ''
 
 function report(phase, fields = {}) {
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 2, version: '8.11', phase, updatedAt: new Date().toISOString(),
+    schema: 2, version: '8.12', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
-    waWebVersion: selectedVersion, engineVersion: '6.7.23'
+    waWebVersion: selectedVersion, engineVersion: '6.7.23', pairingMode
   }
   for (const [name, value] of Object.entries(fields)) {
     if (allowed.has(name) && (typeof value === 'string' || typeof value === 'number')) safe[name] = value
   }
+  if (qrDisplayUrl) safe.pcQrUrl = qrDisplayUrl // Sensitive; excluded from shareable diagnostics.
   const temp = reportFile + '.tmp'
   writeFileSync(temp, JSON.stringify(safe, null, 2) + '\n', { mode: 0o600 })
   renameSync(temp, reportFile)
@@ -57,6 +62,8 @@ async function finish(phase = 'stopped', fields = {}) {
   stopRequested = true
   try { if (saveCreds) await saveCreds() } catch {}
   try { socket?.end(undefined) } catch {}
+  try { await qrDisplay?.close() } catch {}
+  qrDisplayUrl = ''
   try { unlinkSync(stopFile) } catch {}
   report(phase, fields)
   // As a diagnostic pilot, exit the dedicated Android :whatsapppilot process.
@@ -78,6 +85,7 @@ try {
   try { rawConfig = JSON.parse(readFileSync(configFile, 'utf8')) }
   finally { try { unlinkSync(configFile) } catch {} }
   const config = normalizeStartConfig(rawConfig)
+  pairingMode = config.mode
   pairingPhone = config.mode === 'link' ? config.phone : ''
   milestone = 'starting'
   report('starting')
@@ -85,6 +93,10 @@ try {
   const auth = await useMultiFileAuthState(authFolder)
   registered = !!auth.state.creds.registered
   registrationSeen = registered
+  if (config.mode === 'qr' && registered) {
+    report('resume_required', {reason:'existing_registered_session'})
+    process.exit(2)
+  }
   if (config.mode === 'resume' && !registered) {
     report('resume_unavailable', {reason:'no_registered_session'})
     process.exit(2)
@@ -105,6 +117,17 @@ try {
   selectedVersion = readableWebVersion(waVersion)
   milestone = 'wa_web_version_selected'
   report('wa_web_version_selected')
+  if (config.mode === 'qr') {
+    milestone = 'starting_local_qr_display'
+    report('starting_local_qr_display')
+    try {
+      qrDisplay = await startQrDisplay()
+      qrDisplayUrl = qrDisplay.url
+    } catch(error) {
+      milestone = 'qr_display_unavailable'
+      throw error
+    }
+  }
   socket = makeWASocket({
     version: waVersion,
     auth: auth.state,
@@ -127,6 +150,11 @@ try {
     if (ended || stopRequested) return
     try {
       if (update.qr) qrSeen = true
+      if (config.mode === 'qr' && update.qr) {
+        await qrDisplay.updateQr(update.qr)
+        milestone = 'qr_available'
+        report('qr_ready')
+      }
       registrationSeen = registrationSeen || Boolean(auth.state.creds.registered)
       if (config.mode === 'link' && !registered && update.qr && !startedPairing) {
         startedPairing = true

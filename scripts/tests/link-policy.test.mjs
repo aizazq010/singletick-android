@@ -19,3 +19,8 @@ test('disconnect reasons are bounded and non-sensitive',()=>{
  assert.equal(safeReason(515),'registration_restart')
  assert.equal(safeReason(999),'connection_closed')
 })
+
+// The QR research mode never needs or stores a phone number.
+test('QR mode accepts no phone number', () => {
+  assert.deepEqual(normalizeStartConfig({mode:'qr'}), {mode:'qr'})
+})
