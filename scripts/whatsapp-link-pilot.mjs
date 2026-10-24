@@ -175,6 +175,8 @@ try {
         report('pairing_code_ready', { pairingCode: code })
       }
       if (update.connection === 'open') {
+        try { await qrDisplay?.close() } catch {}
+        qrDisplayUrl = ''
         pairedCode = ''
         pairingPhone = ''
         registered = true
