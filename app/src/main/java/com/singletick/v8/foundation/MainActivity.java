@@ -157,7 +157,7 @@ public final class MainActivity extends Activity {
                 explanation+="\nRegistration restart required. Tap Resume saved session to try with retained credentials. Do not enter another linking code unless prompted.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.12 — WhatsApp status",explanation);
+            dialog("SingleTick V8.13 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -173,13 +173,18 @@ public final class MainActivity extends Activity {
             if (data.length > 4096) throw new java.io.IOException("UnexpectedReportSize");
             JSONObject status = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
             String[] safeKeys = {"phase", "closeCode", "reason", "elapsedSeconds", "pairingMode",
-                "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "waWebVersion", "engineVersion"};
-            StringBuilder output = new StringBuilder("V8.12 safe QR diagnostics\n");
+                "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "waWebVersion", "engineVersion",
+                "traceRecvFrames", "traceNotificationFrames", "companionRegRefreshSeen", "pairSuccessSeen"};
+            StringBuilder output = new StringBuilder("V8.13 safe QR diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
             }
-            output.append("\nPairing code, phone number and session keys are intentionally omitted.");
+            output.append("\nOnly event counters and booleans are shown. Raw packets, QR, phone number, messages and keys are omitted.");
+            if (status.optBoolean("companionRegRefreshSeen",false) && !status.optBoolean("pairSuccessSeen",false))
+                output.append("\nObserved companion_reg_refresh without pair-success: consistent with upstream pairing regression.");
+            if (status.optInt("traceRecvFrames",0)==0)
+                output.append("\nNo recognized trace frames; absence of an event is inconclusive.");
             dialog("Safe connection diagnostics", output.toString());
         } catch (Exception error) {
             dialog("Cannot read diagnostics", error.getClass().getSimpleName());
@@ -216,7 +221,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.12 · Temporary PC QR pairing test", 14, MUTE, false));
+        root.addView(text("V8.13 · Temporary PC QR pairing test", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -316,8 +321,8 @@ public final class MainActivity extends Activity {
         root.addView(readBaileys);
 
         root.addView(gap(12));
-        root.addView(card("WHATSAPP LINKING · RESEARCH PILOT",
-            "Show a live QR on your PC through your phone's private Wi-Fi address. WhatsApp credentials stay on the phone. No chat or HOLD features yet."));
+        root.addView(card("WHATSAPP LINKING · SAFE EVENT DIAGNOSTIC",
+            "Show a live QR on your PC and check for companion_reg_refresh and pair-success. Diagnostics contain only counters and booleans. No chat or HOLD features yet."));
         Button startPair = new Button(this);
         startPair.setAllCaps(false);
         startPair.setText("Start QR pairing (PC display)");

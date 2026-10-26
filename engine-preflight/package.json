@@ -1,9 +1,9 @@
 {
   "name": "singletick-offline-baileys-preflight",
-  "version": "0.8.12",
+  "version": "0.8.13",
   "private": true,
   "type": "module",
-  "description": "One-time LAN QR pairing diagnostic on Android; no user credentials in build",
+  "description": "One-time safe QR pairing-event diagnostic on Android; no user credentials in build",
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.23",
     "pino": "9.5.0",

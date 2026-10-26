@@ -5,11 +5,11 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
     defaultConfig {
-        applicationId 'com.singletick.v8.qrpilot812'
+        applicationId 'com.singletick.v8.qrdiag813'
         minSdk 26
         targetSdk 35
-        versionCode 14
-        versionName '0.8.12-local-lan-qr-diagnostic'
+        versionCode 15
+        versionName '0.8.13-safe-protocol-event-diagnostics'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

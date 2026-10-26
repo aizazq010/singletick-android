@@ -1,4 +1,4 @@
-// SingleTick V8.12 — isolated one-time local-WiFi QR pairing test.
+// SingleTick V8.13 — isolated one-time local-WiFi QR pairing test.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { normalizeStartConfig, needsRegistrationRestart, safeReason } from './link-policy.mjs'
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
+import { createSafePairingTrace } from './safe-pairing-trace.mjs'
 
 const root = process.cwd()
 const reportFile = join(root, 'connection-report.json')
@@ -25,14 +26,18 @@ let selectedVersion = 'not_selected'
 let pairingMode = 'unknown'
 let qrDisplay = null
 let qrDisplayUrl = ''
+let traceCounter = null
+let currentPhase = 'initializing'
 
 function report(phase, fields = {}) {
+  currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 2, version: '8.12', phase, updatedAt: new Date().toISOString(),
+    schema: 3, version: '8.13', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
-    waWebVersion: selectedVersion, engineVersion: '6.7.23', pairingMode
+    waWebVersion: selectedVersion, engineVersion: '6.7.23', pairingMode,
+    ...(traceCounter ? traceCounter.snapshot() : {})
   }
   for (const [name, value] of Object.entries(fields)) {
     if (allowed.has(name) && (typeof value === 'string' || typeof value === 'number')) safe[name] = value
@@ -60,6 +65,7 @@ async function finish(phase = 'stopped', fields = {}) {
   if (ended) return
   ended = true
   stopRequested = true
+  try { traceCounter?.stop() } catch {}
   try { if (saveCreds) await saveCreds() } catch {}
   try { socket?.end(undefined) } catch {}
   try { await qrDisplay?.close() } catch {}
@@ -128,12 +134,17 @@ try {
       throw error
     }
   }
+  // Trace logs are consumed synchronously in memory. No raw trace lines are
+  // stored, logged to Android or included in shareable connection reports.
+  traceCounter = createSafePairingTrace(() => {
+    if (!ended && !registrationSeen) report(currentPhase)
+  })
   socket = makeWASocket({
     version: waVersion,
     auth: auth.state,
     printQRInTerminal: false,
     browser: Browsers.ubuntu('Chrome'),
-    logger: pino({ level: 'silent' }),
+    logger: pino({ level: 'trace' }, traceCounter),
     syncFullHistory: false,
     markOnlineOnConnect: false,
     connectTimeoutMs: 60000,
@@ -181,6 +192,7 @@ try {
         pairingPhone = ''
         registered = true
         registrationSeen = true
+        traceCounter?.stop()
         milestone = 'connected'
         report('connected')
       } else if (update.connection === 'close') {

@@ -12,6 +12,7 @@ LINK_SCRIPT = ROOT / "scripts" / "whatsapp-link-pilot.mjs"
 POLICY_SCRIPT = ROOT / "scripts" / "link-policy.mjs"
 VERSION_SCRIPT = ROOT / "scripts" / "wa-web-version.mjs"
 QR_SCRIPT = ROOT / "scripts" / "qr-display.mjs"
+TRACE_SCRIPT = ROOT / "scripts" / "safe-pairing-trace.mjs"
 OUT = ROOT / "app" / "src" / "main" / "assets" / "baileys-preflight.zip"
 MAX_FILES = 25000
 MAX_SIZE = 160 * 1024 * 1024
@@ -23,6 +24,7 @@ def main():
     assert POLICY_SCRIPT.is_file(), "Link policy script absent"
     assert VERSION_SCRIPT.is_file(), "WA Web version script absent"
     assert QR_SCRIPT.is_file(), "LAN QR display script absent"
+    assert TRACE_SCRIPT.is_file(), "Safe pairing trace script absent"
     paths = []
     total = 0
     for file in sorted(MODULES.rglob("*")):
@@ -45,10 +47,11 @@ def main():
         archive.write(POLICY_SCRIPT, "link-policy.mjs")
         archive.write(VERSION_SCRIPT, "wa-web-version.mjs")
         archive.write(QR_SCRIPT, "qr-display.mjs")
+        archive.write(TRACE_SCRIPT, "safe-pairing-trace.mjs")
         for file, rel in paths:
             archive.write(file, rel)
     with zipfile.ZipFile(OUT) as verify:
-        required = ("baileys-import-preflight.mjs", "whatsapp-link-pilot.mjs", "link-policy.mjs", "wa-web-version.mjs", "qr-display.mjs", "node_modules/@whiskeysockets/baileys/package.json", "node_modules/qrcode/package.json")
+        required = ("baileys-import-preflight.mjs", "whatsapp-link-pilot.mjs", "link-policy.mjs", "wa-web-version.mjs", "qr-display.mjs", "safe-pairing-trace.mjs", "node_modules/@whiskeysockets/baileys/package.json", "node_modules/qrcode/package.json")
         for name in required:
             if name not in verify.namelist():
                 raise ValueError("Missing file in output: " + name)

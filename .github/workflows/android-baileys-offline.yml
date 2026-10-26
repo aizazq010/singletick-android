@@ -1,8 +1,8 @@
-name: SingleTick V8.12 local WiFi QR pairing diagnostic APK
+name: SingleTick V8.13 local WiFi QR pairing diagnostic APK
 on:
   push:
     branches:
-      - feature/v8-12-qr-lan-pairing-diagnostic
+      - feature/v8-13-safe-protocol-event-diagnostics
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,10 +58,12 @@ jobs:
           npm install --ignore-scripts --omit=dev --no-audit --no-fund
           cp ../scripts/baileys-import-preflight.mjs ./baileys-import-preflight.mjs
           node ./baileys-import-preflight.mjs
-      - name: Test V8.12 QR display security and link policy
+      - name: Test V8.13 QR display security and link policy
         run: |
           node --test scripts/tests/link-policy.test.mjs
           node --check scripts/whatsapp-link-pilot.mjs
+          node --check scripts/safe-pairing-trace.mjs
+          node --test scripts/tests/safe-pairing-trace.test.mjs
           node --test scripts/tests/wa-web-version.test.mjs
           mkdir -p engine-preflight/tests
           cp scripts/qr-display.mjs engine-preflight/qr-display.mjs
@@ -74,16 +76,16 @@ jobs:
           node --input-type=module -e "import fs from 'node:fs'; const p=JSON.parse(fs.readFileSync('node_modules/@whiskeysockets/baileys/package.json','utf8')); if(p.version!=='6.7.23') { console.error('Unexpected engine version'); process.exit(1) } console.log('Legacy engine 6.7.23 confirmed')"
       - name: Package offline dependency ZIP asset
         run: python3 scripts/package_baileys_probe.py
-      - name: Compile V8.12 Android APK
+      - name: Compile V8.13 Android APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
-      - name: Verify V8.12 QR pairing APK contents
+      - name: Verify V8.13 QR pairing APK contents
         shell: bash
         run: |
           set -euo pipefail
           APK="$(find app/build/outputs/apk/debug -name '*.apk' -type f -print -quit)"
           test -n "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee /tmp/v87-apk-badging.txt
-          grep -Fq "package: name='com.singletick.v8.qrpilot812'" /tmp/v87-apk-badging.txt
+          grep -Fq "package: name='com.singletick.v8.qrdiag813'" /tmp/v87-apk-badging.txt
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libnode.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libc++_shared.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libsingletick_runtime.so'
@@ -95,13 +97,14 @@ jobs:
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'whatsapp-link-pilot.mjs'
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'link-policy.mjs'
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'qr-display.mjs'
+          unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'safe-pairing-trace.mjs'
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'node_modules/qrcode/package.json'
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'wa-web-version.mjs'
           echo "Verified APK: package ID, 3 ARM64 native libs, offline Baileys dependency bundle"
-      - name: Upload V8.12 isolated QR test APK
+      - name: Upload V8.13 isolated QR test APK
         uses: actions/upload-artifact@v4
         with:
-          name: SingleTick-V8-12-Local-WiFi-QR-Pairing-Test-APK
+          name: SingleTick-V8-13-Safe-QR-Protocol-Diagnostic-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
