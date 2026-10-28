@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyReceivedTraceLine, createSafePairingTrace } from '../safe-pairing-trace.mjs'
+import { classifyReceivedTraceLine, createSafePairingTrace, isKeepAlivePingTraceLine } from '../safe-pairing-trace.mjs'
 
 const personallySensitive = '923001234567@s.whatsapp.net'
 const privateText = 'DO_NOT_LEAK_PERSONAL_MESSAGE'
@@ -43,7 +43,11 @@ test('records only fixed-size counters and booleans, never XML or private fields
     companionRegRefreshSeen: true,
     pairSuccessSeen: true,
     pairDeviceSeen: true,
-    traceErrorIqFrames: 1
+    traceErrorIqFrames: 1,
+    traceKeepAlivePingSentCount: 0,
+    traceReceivedIqResultCount: 0,
+    traceLastInboundAgeSeconds: 0,
+    traceLastPingSentAgeSeconds: -1
   })
   assert.deepEqual(events, ['companion_reg_refresh','pair_success'])
   const snapshot = JSON.stringify(sink.snapshot())
@@ -73,3 +77,30 @@ test('unrecognized and absent trace frames remain inconclusive', () => {
   assert.equal(sink.snapshot().traceRecvFrames, 0)
   assert.equal(sink.snapshot().companionRegRefreshSeen, false)
 })
+
+test('only keepalive IQ sends and received IQ results increment timing counters', () => {
+  let now = 10000
+  const sink = createSafePairingTrace(() => {}, () => now)
+  const ping = JSON.stringify({ msg:'xml send', xml:
+    '<iq to="s.whatsapp.net" id="PRIVATE_ID" xmlns="w:p" type="get"><ping /></iq>' })
+  const notPing = JSON.stringify({ msg:'xml send', xml:
+    '<iq to="s.whatsapp.net" xmlns="w:p"><private>'+privateText+'</private></iq>' })
+  assert.equal(isKeepAlivePingTraceLine(ping), true)
+  assert.equal(isKeepAlivePingTraceLine(notPing), false)
+  assert.equal(isKeepAlivePingTraceLine(JSON.stringify({ msg:'recv xml', xml: '<iq><ping /></iq>' })), false)
+  sink.write(notPing)
+  sink.write(ping)
+  now = 12000
+  sink.write(JSON.stringify({msg:'recv xml',xml:
+    '<iq id="PRIVATE_ID" type="result" from="s.whatsapp.net" />'}))
+  now = 14500
+  const result = sink.snapshot()
+  assert.equal(result.traceKeepAlivePingSentCount, 1)
+  assert.equal(result.traceReceivedIqResultCount, 1)
+  assert.equal(result.traceRecvFrames, 1)
+  assert.equal(result.traceLastInboundAgeSeconds, 3)
+  assert.equal(result.traceLastPingSentAgeSeconds, 5)
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_ID|PRIVATE_MESSAGE|923001234567/)
+  sink.stop()
+})
+

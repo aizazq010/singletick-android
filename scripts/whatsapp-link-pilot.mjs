@@ -1,4 +1,4 @@
-// SingleTick V8.17 — bounded 408 recovery using saved paired credentials.
+// SingleTick V8.18 — privacy-safe diagnostics for recurring 408 timeouts.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -11,6 +11,7 @@ import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldR
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
 import { createSafePairingTrace } from './safe-pairing-trace.mjs'
+import { createRuntimeHealthTracker } from './runtime-health.mjs'
 
 const root = process.cwd()
 const reportFile = join(root, 'connection-report.json')
@@ -28,19 +29,24 @@ let qrDisplay = null
 let qrDisplayUrl = ''
 let traceCounter = null
 let currentPhase = 'initializing'
+const runtimeHealth = createRuntimeHealthTracker()
+let lastReportAt = 0
 
 function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 6, version: '8.17', phase, updatedAt: new Date().toISOString(),
+    schema: 7, version: '8.18', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
     sessionConnected, everConnected, connectionOpenCount, lastConnectedSeconds,
     automaticReconnectCount, automaticRecoverySuccessCount, lastDisconnectStatus,
     newLoginSeen, credentialUpdateCount, credentialSaveFailed,
     pairedCredentialsOnDisk, post515ReconnectAttempted,
+    lastTimeoutSource, lastInboundAgeAtDisconnectSeconds,
+    lastPingSentAgeAtDisconnectSeconds,
     waWebVersion: selectedVersion, engineVersion: '7.0.0-rc14', pairingMode,
+    ...runtimeHealth.snapshot(),
     ...(traceCounter ? traceCounter.snapshot() : {}),
     ...(qrDisplay ? qrDisplay.snapshot() : {})
   }
@@ -51,6 +57,7 @@ function report(phase, fields = {}) {
   const temp = reportFile + '.tmp'
   writeFileSync(temp, JSON.stringify(safe, null, 2) + '\n', { mode: 0o600 })
   renameSync(temp, reportFile)
+  lastReportAt = Date.now()
 }
 function errorName(err) {
   const name = err?.name || 'Error'
@@ -79,11 +86,26 @@ let credentialSaveFailed = false
 let pairedCredentialsOnDisk = false
 let post515ReconnectAttempted = false
 let credentialWrites = Promise.resolve()
+let lastTimeoutSource = 'none'
+let lastInboundAgeAtDisconnectSeconds = -1
+let lastPingSentAgeAtDisconnectSeconds = -1
+
+// A long scheduling pause can cause Baileys' keepalive watchdog to fire. The
+// monotonic heartbeat distinguishes event-loop stalls from server silence.
+const heartbeatTimer = setInterval(() => {
+  if (ended || stopRequested) return
+  runtimeHealth.tick()
+  if (sessionConnected && Date.now() - lastReportAt >= 15000) {
+    try { report(currentPhase) } catch {}
+  }
+}, 1000)
+heartbeatTimer.unref()
 
 async function finish(phase = 'stopped', fields = {}) {
   if (ended) return
   ended = true
   stopRequested = true
+  clearInterval(heartbeatTimer)
   try { traceCounter?.stop() } catch {}
   try { await credentialWrites; if (saveCreds) await saveCreds() } catch { credentialSaveFailed = true }
   try { socket?.end(undefined) } catch {}
@@ -234,6 +256,14 @@ try {
         const closeCode = Number(update.lastDisconnect?.error?.output?.statusCode ?? -1)
         lastDisconnectStatus = closeCode
         sessionConnected = false
+        if (closeCode === 408) {
+          const message = String(update.lastDisconnect?.error?.message ?? '')
+          lastTimeoutSource = message === 'Connection was lost' ?
+            'baileys_keepalive_watchdog' : 'other_408'
+        }
+        const lastTrace = traceCounter?.snapshot()
+        lastInboundAgeAtDisconnectSeconds = lastTrace?.traceLastInboundAgeSeconds ?? -1
+        lastPingSentAgeAtDisconnectSeconds = lastTrace?.traceLastPingSentAgeSeconds ?? -1
         if (currentConnectionOpenedAt) {
           lastConnectedSeconds = Math.max(0,Math.round((Date.now() - currentConnectionOpenedAt) / 1000))
           currentConnectionOpenedAt = 0
@@ -318,5 +348,7 @@ try {
     report('failed', {reason: errorName(error)})
   }
   clearInterval(shutdownPoll)
+  clearInterval(heartbeatTimer)
   process.exitCode = 1
 }
+

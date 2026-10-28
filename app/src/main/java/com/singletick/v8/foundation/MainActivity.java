@@ -159,7 +159,7 @@ public final class MainActivity extends Activity {
                 explanation+="\nConnection timed out. SingleTick is attempting a bounded automatic recovery using saved credentials.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.17 — WhatsApp status",explanation);
+            dialog("SingleTick V8.18 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -174,20 +174,25 @@ public final class MainActivity extends Activity {
             byte[] data = java.nio.file.Files.readAllBytes(report.toPath());
             if (data.length > 4096) throw new java.io.IOException("UnexpectedReportSize");
             JSONObject status = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
-            String[] safeKeys = {"phase", "closeCode", "reason", "elapsedSeconds", "pairingMode",
+            String[] safeKeys = {"phase", "updatedAt", "closeCode", "reason", "elapsedSeconds", "pairingMode",
                 "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "sessionConnected",
                 "everConnected", "connectionOpenCount", "lastConnectedSeconds",
                 "automaticReconnectCount", "automaticRecoverySuccessCount", "lastDisconnectStatus",
+                "lastTimeoutSource", "lastInboundAgeAtDisconnectSeconds", "lastPingSentAgeAtDisconnectSeconds",
                 "newLoginSeen", "credentialUpdateCount", "credentialSaveFailed",
                 "pairedCredentialsOnDisk", "post515ReconnectAttempted", "waWebVersion", "engineVersion",
-                "traceRecvFrames", "traceNotificationFrames", "companionRegRefreshSeen", "pairSuccessSeen",
+                "nodeHeartbeatSamples", "eventLoopLastLagMs", "eventLoopMaxLagMs",
+                "eventLoopStallsOver5s", "eventLoopStallsOver25s", "lastNodeHeartbeatAgeSeconds",
+                "traceRecvFrames", "traceNotificationFrames", "traceKeepAlivePingSentCount",
+                "traceReceivedIqResultCount", "traceLastInboundAgeSeconds", "traceLastPingSentAgeSeconds",
+                "companionRegRefreshSeen", "pairSuccessSeen",
                 "pairDeviceSeen", "traceErrorIqFrames", "qrPageViews", "qrRenderCount", "lastQrAgeSeconds"};
-            StringBuilder output = new StringBuilder("V8.17 safe QR diagnostics\n");
+            StringBuilder output = new StringBuilder("V8.18 safe 408 timeout diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
             }
-            output.append("\nOnly event counters and booleans are shown. Raw packets, QR, phone number, messages and keys are omitted.");
+            output.append("\nOnly safe timers, counters and booleans are shown. Raw packets, QR, phone number, messages and keys are omitted.");
             if (status.optBoolean("companionRegRefreshSeen",false) && !status.optBoolean("pairSuccessSeen",false))
                 output.append("\nObserved companion_reg_refresh without pair-success: consistent with upstream pairing regression.");
             if (status.optInt("qrRenderCount",0)>0 && status.optInt("qrPageViews",0)==0)
@@ -230,7 +235,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.17 · Temporary PC QR pairing test", 14, MUTE, false));
+        root.addView(text("V8.18 · 408 timeout investigation", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -367,3 +372,4 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
     }
 }
+

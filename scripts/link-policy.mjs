@@ -46,3 +46,4 @@ export function timeoutRecoveryDelayMs(closeCode, pairedIdentitySaved, retriesAl
       retriesAlreadyMade >= MAX_TIMEOUT_RECOVERIES) return null
   return [2000, 5000, 10000][retriesAlreadyMade]
 }
+

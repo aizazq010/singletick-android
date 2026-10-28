@@ -4,6 +4,7 @@
 // boolean results leave this module.
 const MAX_LINE_LENGTH = 131072
 const MAX_COUNT = 9999
+const MAX_AGE_SECONDS = 86400
 
 function hasTag(node, sought, depth = 0) {
   if (!node || typeof node !== 'object' || depth > 12) return false
@@ -45,7 +46,31 @@ export function classifyReceivedTraceLine(line) {
   return 'frame_other'
 }
 
-export function createSafePairingTrace(onSignal = () => {}) {
+// The Baileys v7 logger emits msg='xml send' for outgoing IQ ping frames.
+// Inspect the tag and namespace in memory; discard the entire raw log line.
+export function isKeepAlivePingTraceLine(line) {
+  if (typeof line !== 'string' || line.length > MAX_LINE_LENGTH) return false
+  let record
+  try { record = JSON.parse(line) } catch { return false }
+  if (record?.msg !== 'xml send' || typeof record.xml !== 'string' ||
+      record.xml.length > MAX_LINE_LENGTH) return false
+  const xml = record.xml.trimStart()
+  const opening = xml.slice(0, 900).match(/^<iq\b([^>]{0,800})>/i)
+  return Boolean(opening && /\bxmlns=(['"])w:p\1/.test(opening[1]) &&
+    /<ping(?=[\s/>])/.test(xml))
+}
+
+function isReceivedIqResultTraceLine(line) {
+  let record
+  try { record = JSON.parse(line) } catch { return false }
+  if (record?.msg !== 'recv xml') return false
+  if (record.recv?.tag === 'iq') return record.recv.attrs?.type === 'result'
+  if (typeof record.xml !== 'string') return false
+  const opening = record.xml.trimStart().slice(0, 900).match(/^<iq\b([^>]{0,800})>/i)
+  return Boolean(opening && /\btype=(['"])result\1/.test(opening[1]))
+}
+
+export function createSafePairingTrace(onSignal = () => {}, now = () => Date.now()) {
   let active = true
   let frameCount = 0
   let notificationCount = 0
@@ -53,15 +78,29 @@ export function createSafePairingTrace(onSignal = () => {}) {
   let successSeen = false
   let pairDeviceSeen = false
   let errorIqFrames = 0
+  let keepAlivePingSentCount = 0
+  let receivedIqResultCount = 0
+  let lastInboundAt = null
+  let lastPingSentAt = null
   return {
     // Pino destination contract. This method discards every original log line
     // before returning; only the allowlisted event category is counted.
     write(chunk) {
       if (!active) return true
-      const event = classifyReceivedTraceLine(typeof chunk === 'string' ? chunk :
-        Buffer.isBuffer(chunk) ? chunk.toString('utf8') : '')
+      const line = typeof chunk === 'string' ? chunk :
+        Buffer.isBuffer(chunk) ? chunk.toString('utf8') : ''
+      if (isKeepAlivePingTraceLine(line)) {
+        keepAlivePingSentCount = Math.min(MAX_COUNT, keepAlivePingSentCount + 1)
+        lastPingSentAt = now()
+        return true
+      }
+      const event = classifyReceivedTraceLine(line)
       if (event === null) return true
+      lastInboundAt = now()
       frameCount = Math.min(MAX_COUNT, frameCount + 1)
+      if (event === 'frame_other' && isReceivedIqResultTraceLine(line)) {
+        receivedIqResultCount = Math.min(MAX_COUNT, receivedIqResultCount + 1)
+      }
       if (event === 'notification_other' || event === 'companion_reg_refresh') {
         notificationCount = Math.min(MAX_COUNT, notificationCount + 1)
       }
@@ -84,9 +123,16 @@ export function createSafePairingTrace(onSignal = () => {}) {
         companionRegRefreshSeen: refreshSeen,
         pairSuccessSeen: successSeen,
         pairDeviceSeen,
-        traceErrorIqFrames: errorIqFrames
+        traceErrorIqFrames: errorIqFrames,
+        traceKeepAlivePingSentCount: keepAlivePingSentCount,
+        traceReceivedIqResultCount: receivedIqResultCount,
+        traceLastInboundAgeSeconds: lastInboundAt === null ? -1 :
+          Math.min(MAX_AGE_SECONDS, Math.max(0, Math.round((now() - lastInboundAt) / 1000))),
+        traceLastPingSentAgeSeconds: lastPingSentAt === null ? -1 :
+          Math.min(MAX_AGE_SECONDS, Math.max(0, Math.round((now() - lastPingSentAt) / 1000)))
       }
     },
     stop() { active = false }
   }
 }
+

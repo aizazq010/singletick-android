@@ -13,6 +13,7 @@ POLICY_SCRIPT = ROOT / "scripts" / "link-policy.mjs"
 VERSION_SCRIPT = ROOT / "scripts" / "wa-web-version.mjs"
 QR_SCRIPT = ROOT / "scripts" / "qr-display.mjs"
 TRACE_SCRIPT = ROOT / "scripts" / "safe-pairing-trace.mjs"
+HEALTH_SCRIPT = ROOT / "scripts" / "runtime-health.mjs"
 OUT = ROOT / "app" / "src" / "main" / "assets" / "baileys-preflight.zip"
 MAX_FILES = 25000
 MAX_SIZE = 160 * 1024 * 1024
@@ -25,6 +26,7 @@ def main():
     assert VERSION_SCRIPT.is_file(), "WA Web version script absent"
     assert QR_SCRIPT.is_file(), "LAN QR display script absent"
     assert TRACE_SCRIPT.is_file(), "Safe pairing trace script absent"
+    assert HEALTH_SCRIPT.is_file(), "Runtime health script absent"
     paths = []
     total = 0
     for file in sorted(MODULES.rglob("*")):
@@ -48,10 +50,11 @@ def main():
         archive.write(VERSION_SCRIPT, "wa-web-version.mjs")
         archive.write(QR_SCRIPT, "qr-display.mjs")
         archive.write(TRACE_SCRIPT, "safe-pairing-trace.mjs")
+        archive.write(HEALTH_SCRIPT, "runtime-health.mjs")
         for file, rel in paths:
             archive.write(file, rel)
     with zipfile.ZipFile(OUT) as verify:
-        required = ("baileys-import-preflight.mjs", "whatsapp-link-pilot.mjs", "link-policy.mjs", "wa-web-version.mjs", "qr-display.mjs", "safe-pairing-trace.mjs", "node_modules/@whiskeysockets/baileys/package.json", "node_modules/qrcode/package.json")
+        required = ("baileys-import-preflight.mjs", "whatsapp-link-pilot.mjs", "link-policy.mjs", "wa-web-version.mjs", "qr-display.mjs", "safe-pairing-trace.mjs", "runtime-health.mjs", "node_modules/@whiskeysockets/baileys/package.json", "node_modules/qrcode/package.json")
         for name in required:
             if name not in verify.namelist():
                 raise ValueError("Missing file in output: " + name)
@@ -63,3 +66,4 @@ if __name__ == "__main__":
     except (ValueError, AssertionError, OSError, zipfile.BadZipFile) as error:
         print("BUNDLE REJECTED:", error, file=sys.stderr)
         sys.exit(1)
+

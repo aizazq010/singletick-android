@@ -82,7 +82,7 @@ public final class WhatsAppLinkService extends Service {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification note = new Notification.Builder(this,CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("SingleTick V8.17 · QR link research")
+            .setContentTitle("SingleTick V8.18 · 408 diagnostics")
             .setContentText("Linked-device pairing pilot; tap Stop to disconnect")
             .setOngoing(true)
             .setContentIntent(open)
@@ -173,3 +173,4 @@ public final class WhatsAppLinkService extends Service {
         if(attempted) android.os.Process.killProcess(android.os.Process.myPid());
     }
 }
+
