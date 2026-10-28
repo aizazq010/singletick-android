@@ -38,3 +38,11 @@ export function hasPairedIdentity(creds) {
   return Boolean(creds?.me?.id && creds?.account &&
     Array.isArray(creds.signalIdentities) && creds.signalIdentities.length > 0)
 }
+
+export const MAX_TIMEOUT_RECOVERIES = 3
+export function timeoutRecoveryDelayMs(closeCode, pairedIdentitySaved, retriesAlreadyMade) {
+  if (closeCode !== 408 || pairedIdentitySaved !== true ||
+      !Number.isInteger(retriesAlreadyMade) || retriesAlreadyMade < 0 ||
+      retriesAlreadyMade >= MAX_TIMEOUT_RECOVERIES) return null
+  return [2000, 5000, 10000][retriesAlreadyMade]
+}

@@ -1,4 +1,4 @@
-// SingleTick V8.16 — verify paired identity on disk and reconnect once after 515.
+// SingleTick V8.17 — bounded 408 recovery using saved paired credentials.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -7,7 +7,7 @@ import makeWASocket, {
 import pino from 'pino'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, safeReason } from './link-policy.mjs'
+import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, timeoutRecoveryDelayMs, safeReason } from './link-policy.mjs'
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
 import { createSafePairingTrace } from './safe-pairing-trace.mjs'
@@ -33,10 +33,12 @@ function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 5, version: '8.16', phase, updatedAt: new Date().toISOString(),
+    schema: 6, version: '8.17', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
-    sessionConnected, newLoginSeen, credentialUpdateCount, credentialSaveFailed,
+    sessionConnected, everConnected, connectionOpenCount, lastConnectedSeconds,
+    automaticReconnectCount, automaticRecoverySuccessCount, lastDisconnectStatus,
+    newLoginSeen, credentialUpdateCount, credentialSaveFailed,
     pairedCredentialsOnDisk, post515ReconnectAttempted,
     waWebVersion: selectedVersion, engineVersion: '7.0.0-rc14', pairingMode,
     ...(traceCounter ? traceCounter.snapshot() : {}),
@@ -64,6 +66,13 @@ let pairingPhone = ''
 let saveCreds = null
 let ended = false
 let sessionConnected = false
+let everConnected = false
+let connectionOpenCount = 0
+let lastConnectedSeconds = 0
+let currentConnectionOpenedAt = 0
+let automaticReconnectCount = 0
+let automaticRecoverySuccessCount = 0
+let lastDisconnectStatus = -1
 let newLoginSeen = false
 let credentialUpdateCount = 0
 let credentialSaveFailed = false
@@ -150,7 +159,7 @@ try {
   traceCounter = createSafePairingTrace(() => {
     if (!ended && !registrationSeen) report(currentPhase)
   })
-  async function connectWithStore(currentAuth) {
+  async function connectWithStore(currentAuth, fromTimeoutRecovery = false) {
   const thisSocket = makeWASocket({
     version: waVersion,
     auth: currentAuth.state,
@@ -214,12 +223,21 @@ try {
         registered = true
         registrationSeen = true
         sessionConnected = true
+        everConnected = true
+        connectionOpenCount += 1
+        currentConnectionOpenedAt = Date.now()
+        if (fromTimeoutRecovery) automaticRecoverySuccessCount += 1
         pairedCredentialsOnDisk = hasPairedIdentity(currentAuth.state.creds)
-        traceCounter?.stop()
         milestone = 'connected'
         report('connected')
       } else if (update.connection === 'close') {
         const closeCode = Number(update.lastDisconnect?.error?.output?.statusCode ?? -1)
+        lastDisconnectStatus = closeCode
+        sessionConnected = false
+        if (currentConnectionOpenedAt) {
+          lastConnectedSeconds = Math.max(0,Math.round((Date.now() - currentConnectionOpenedAt) / 1000))
+          currentConnectionOpenedAt = 0
+        }
         // Only an allowlisted, non-sensitive detail about the transport's failure.
         if (closeCode === 401 && !qrSeen) milestone = 'rejected_before_qr'
         if (closeCode === 408 &&
@@ -249,6 +267,39 @@ try {
             credentialSaveFailed = true
             await finish('failed', { closeCode: 515, reason: 'credential_save_failed' })
           }
+          return
+        }
+        const recoveryDelay = timeoutRecoveryDelayMs(
+          closeCode, hasPairedIdentity(currentAuth.state.creds), automaticReconnectCount
+        )
+        if (recoveryDelay !== null && !ended && !stopRequested) {
+          // Baileys does not auto-reconnect. Reuse verified app-private auth
+          // with a bounded, increasing delay; NEVER request a fresh QR here.
+          automaticReconnectCount += 1
+          milestone = 'recovering_after_408'
+          report('recovering_after_408', {
+            closeCode: 408, reason: 'connection_timeout', attempt: automaticReconnectCount
+          })
+          try {
+            await credentialWrites
+            await currentAuth.saveCreds()
+            const restored = await useMultiFileAuthState(authFolder)
+            pairedCredentialsOnDisk = hasPairedIdentity(restored.state.creds)
+            if (!pairedCredentialsOnDisk) {
+              await finish('recovery_unavailable', { reason: 'no_paired_identity_on_disk' })
+              return
+            }
+            await new Promise(resolve => setTimeout(resolve, recoveryDelay))
+            if (ended || stopRequested || socket !== thisSocket) return
+            await connectWithStore(restored, true)
+          } catch {
+            await finish('recovery_failed', { closeCode: 408, reason: 'recovery_setup_failed' })
+          }
+          return
+        }
+        if (closeCode === 408 && hasPairedIdentity(currentAuth.state.creds) &&
+            automaticReconnectCount >= 3) {
+          await finish('recovery_exhausted', { closeCode: 408, reason: 'connection_timeout' })
           return
         }
         await finish('disconnected', { closeCode, reason: safeReason(closeCode) })

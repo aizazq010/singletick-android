@@ -154,10 +154,12 @@ public final class MainActivity extends Activity {
             if(status.has("qrSeen")) explanation+="\nQR challenge received: "+status.optBoolean("qrSeen",false);
             if(status.has("pairingRequested")) explanation+="\nPairing requested: "+status.optBoolean("pairingRequested",false);
             if("reconnecting_after_515".equals(phase))
-                explanation+="\nPairing succeeded; the app is automatically reconnecting using saved credentials. No new QR scan is needed.";
+                explanation+="\nPairing succeeded; reconnecting with saved credentials. No new QR scan is needed.";
+            if("recovering_after_408".equals(phase))
+                explanation+="\nConnection timed out. SingleTick is attempting a bounded automatic recovery using saved credentials.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.16 — WhatsApp status",explanation);
+            dialog("SingleTick V8.17 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -174,11 +176,13 @@ public final class MainActivity extends Activity {
             JSONObject status = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
             String[] safeKeys = {"phase", "closeCode", "reason", "elapsedSeconds", "pairingMode",
                 "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "sessionConnected",
+                "everConnected", "connectionOpenCount", "lastConnectedSeconds",
+                "automaticReconnectCount", "automaticRecoverySuccessCount", "lastDisconnectStatus",
                 "newLoginSeen", "credentialUpdateCount", "credentialSaveFailed",
                 "pairedCredentialsOnDisk", "post515ReconnectAttempted", "waWebVersion", "engineVersion",
                 "traceRecvFrames", "traceNotificationFrames", "companionRegRefreshSeen", "pairSuccessSeen",
                 "pairDeviceSeen", "traceErrorIqFrames", "qrPageViews", "qrRenderCount", "lastQrAgeSeconds"};
-            StringBuilder output = new StringBuilder("V8.16 safe QR diagnostics\n");
+            StringBuilder output = new StringBuilder("V8.17 safe QR diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
@@ -226,7 +230,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.16 · Temporary PC QR pairing test", 14, MUTE, false));
+        root.addView(text("V8.17 · Temporary PC QR pairing test", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -327,7 +331,7 @@ public final class MainActivity extends Activity {
 
         root.addView(gap(12));
         root.addView(card("WHATSAPP LINKING · SAFE EVENT DIAGNOSTIC",
-            "Diagnose paired-identity persistence and one post-515 login attempt. No chat or HOLD features yet."));
+            "Diagnose saved-session recovery after transient 408 timeouts with at most 3 bounded retries. No chats or HOLD yet."));
         Button startPair = new Button(this);
         startPair.setAllCaps(false);
         startPair.setText("Start QR pairing (PC display)");
