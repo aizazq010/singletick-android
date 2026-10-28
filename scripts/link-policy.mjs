@@ -26,8 +26,15 @@ export function applyCredentialUpdate(target, update) {
   // Baileys emits a partial/full auth update. The store's saved creds object
   // must reflect it before saveCreds() serializes that object.
   Object.assign(target, update)
-  return target.registered === true
+  return hasPairedIdentity(target)
 }
 export function shouldRetryRegistration(code, storedRegistered, attempted) {
   return code === 515 && storedRegistered === true && attempted === false
+}
+
+export function hasPairedIdentity(creds) {
+  // Baileys 7.0.0-rc14 logs in based on creds.me, while its QR pairing update
+  // supplies me/account/signalIdentities but does NOT set registered=true.
+  return Boolean(creds?.me?.id && creds?.account &&
+    Array.isArray(creds.signalIdentities) && creds.signalIdentities.length > 0)
 }

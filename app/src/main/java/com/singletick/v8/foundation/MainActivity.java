@@ -157,7 +157,7 @@ public final class MainActivity extends Activity {
                 explanation+="\nPairing succeeded; the app is automatically reconnecting using saved credentials. No new QR scan is needed.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.15 — WhatsApp status",explanation);
+            dialog("SingleTick V8.16 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -175,10 +175,10 @@ public final class MainActivity extends Activity {
             String[] safeKeys = {"phase", "closeCode", "reason", "elapsedSeconds", "pairingMode",
                 "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "sessionConnected",
                 "newLoginSeen", "credentialUpdateCount", "credentialSaveFailed",
-                "registeredCredentialsOnDisk", "post515ReconnectAttempted", "waWebVersion", "engineVersion",
+                "pairedCredentialsOnDisk", "post515ReconnectAttempted", "waWebVersion", "engineVersion",
                 "traceRecvFrames", "traceNotificationFrames", "companionRegRefreshSeen", "pairSuccessSeen",
                 "pairDeviceSeen", "traceErrorIqFrames", "qrPageViews", "qrRenderCount", "lastQrAgeSeconds"};
-            StringBuilder output = new StringBuilder("V8.15 safe QR diagnostics\n");
+            StringBuilder output = new StringBuilder("V8.16 safe QR diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
@@ -226,7 +226,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.15 · Temporary PC QR pairing test", 14, MUTE, false));
+        root.addView(text("V8.16 · Temporary PC QR pairing test", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -327,7 +327,7 @@ public final class MainActivity extends Activity {
 
         root.addView(gap(12));
         root.addView(card("WHATSAPP LINKING · SAFE EVENT DIAGNOSTIC",
-            "Diagnose safe pairing, credential persistence and one automatic 515 registration reconnect. No chat or HOLD features yet."));
+            "Diagnose paired-identity persistence and one post-515 login attempt. No chat or HOLD features yet."));
         Button startPair = new Button(this);
         startPair.setAllCaps(false);
         startPair.setText("Start QR pairing (PC display)");

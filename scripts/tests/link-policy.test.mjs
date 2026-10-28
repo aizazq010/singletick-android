@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {normalizeStartConfig,needsRegistrationRestart,safeReason,applyCredentialUpdate,shouldRetryRegistration} from '../link-policy.mjs'
+import {normalizeStartConfig,needsRegistrationRestart,safeReason,applyCredentialUpdate,shouldRetryRegistration,hasPairedIdentity} from '../link-policy.mjs'
 test('explicit mode and digits only',()=>{
   assert.deepEqual(normalizeStartConfig({mode:'resume'}),{mode:'resume'})
   assert.deepEqual(normalizeStartConfig({mode:'link',phone:'923001234567'}),{mode:'link',phone:'923001234567'})
@@ -25,13 +25,16 @@ test('QR mode accepts no phone number', () => {
   assert.deepEqual(normalizeStartConfig({mode:'qr'}), {mode:'qr'})
 })
 
-test('pair-success credential payload is merged before auth storage writes',()=>{
+test('Baileys v7 pair-success leaves registered=false but adds a paired identity',()=>{
  const target={registered:false,registrationId:12}
- const update={registered:true,me:{id:'test@s.whatsapp.net'},registrationId:13}
+ const update={me:{id:'test@s.whatsapp.net'},account:{signature:'test'},signalIdentities:[{test:true}],registrationId:13}
  assert.equal(applyCredentialUpdate(target,update),true)
  assert.equal(target.registrationId,13)
  assert.deepEqual(target.me,update.me)
- assert.equal(target.registered,true)
+ assert.equal(target.registered,false)
+ assert.equal(hasPairedIdentity(target),true)
+ assert.equal(hasPairedIdentity({me:{id:'test@s.whatsapp.net'}}),false)
+ assert.equal(hasPairedIdentity({account:{},signalIdentities:[{test:true}]}),false)
  assert.throws(()=>applyCredentialUpdate(target,null))
 })
 test('only one post-515 reconnect with confirmed stored registration',()=>{

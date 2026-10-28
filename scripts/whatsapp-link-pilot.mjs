@@ -1,4 +1,4 @@
-// SingleTick V8.15 — QR pairing with durable credential updates and one 515 restart.
+// SingleTick V8.16 — verify paired identity on disk and reconnect once after 515.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -7,7 +7,7 @@ import makeWASocket, {
 import pino from 'pino'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { normalizeStartConfig, applyCredentialUpdate, shouldRetryRegistration, safeReason } from './link-policy.mjs'
+import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, safeReason } from './link-policy.mjs'
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
 import { createSafePairingTrace } from './safe-pairing-trace.mjs'
@@ -33,11 +33,11 @@ function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 4, version: '8.15', phase, updatedAt: new Date().toISOString(),
+    schema: 5, version: '8.16', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
     sessionConnected, newLoginSeen, credentialUpdateCount, credentialSaveFailed,
-    registeredCredentialsOnDisk, post515ReconnectAttempted,
+    pairedCredentialsOnDisk, post515ReconnectAttempted,
     waWebVersion: selectedVersion, engineVersion: '7.0.0-rc14', pairingMode,
     ...(traceCounter ? traceCounter.snapshot() : {}),
     ...(qrDisplay ? qrDisplay.snapshot() : {})
@@ -67,7 +67,7 @@ let sessionConnected = false
 let newLoginSeen = false
 let credentialUpdateCount = 0
 let credentialSaveFailed = false
-let registeredCredentialsOnDisk = false
+let pairedCredentialsOnDisk = false
 let post515ReconnectAttempted = false
 let credentialWrites = Promise.resolve()
 
@@ -107,15 +107,15 @@ try {
   report('starting')
   mkdirSync(authFolder, {recursive:true, mode: 0o700})
   let auth = await useMultiFileAuthState(authFolder)
-  registered = !!auth.state.creds.registered
+  registered = hasPairedIdentity(auth.state.creds)
   registrationSeen = registered
-  registeredCredentialsOnDisk = registered
+  pairedCredentialsOnDisk = registered
   if (config.mode === 'qr' && registered) {
     report('resume_required', {reason:'existing_registered_session'})
     process.exit(2)
   }
   if (config.mode === 'resume' && !registered) {
-    report('resume_unavailable', {reason:'no_registered_session'})
+    report('resume_unavailable', {reason:'no_paired_identity_on_disk'})
     process.exit(2)
   }
   saveCreds = auth.saveCreds
@@ -165,7 +165,7 @@ try {
   })
   socket = thisSocket
   saveCreds = currentAuth.saveCreds
-  milestone = currentAuth.state.creds.registered ? 'connecting_saved_session' : 'waiting_for_pairing'
+  milestone = hasPairedIdentity(currentAuth.state.creds) ? 'connecting_saved_session' : 'waiting_for_pairing'
   report(milestone)
   thisSocket.ev.on('creds.update', update => {
     if (ended || socket !== thisSocket) return
@@ -187,7 +187,7 @@ try {
         milestone = 'qr_available'
         report('qr_ready')
       }
-      registrationSeen = registrationSeen || Boolean(currentAuth.state.creds.registered)
+      registrationSeen = registrationSeen || hasPairedIdentity(currentAuth.state.creds)
       if (config.mode === 'link' && !registered && update.qr && !startedPairing) {
         startedPairing = true
         pairingRequested = true
@@ -214,7 +214,7 @@ try {
         registered = true
         registrationSeen = true
         sessionConnected = true
-        registeredCredentialsOnDisk = Boolean(currentAuth.state.creds.registered)
+        pairedCredentialsOnDisk = hasPairedIdentity(currentAuth.state.creds)
         traceCounter?.stop()
         milestone = 'connected'
         report('connected')
@@ -234,8 +234,8 @@ try {
             await credentialWrites
             await currentAuth.saveCreds()
             const restored = await useMultiFileAuthState(authFolder)
-            registeredCredentialsOnDisk = Boolean(restored.state.creds.registered)
-            if (shouldRetryRegistration(closeCode, registeredCredentialsOnDisk, post515ReconnectAttempted)) {
+            pairedCredentialsOnDisk = hasPairedIdentity(restored.state.creds)
+            if (shouldRetryRegistration(closeCode, pairedCredentialsOnDisk, post515ReconnectAttempted)) {
               post515ReconnectAttempted = true
               try { await qrDisplay?.close() } catch {}
               qrDisplayUrl = ''
@@ -244,7 +244,7 @@ try {
               await connectWithStore(restored)
               return
             }
-            await finish('registration_state_unavailable', { closeCode: 515, reason: 'no_registered_session' })
+            await finish('registration_state_unavailable', { closeCode: 515, reason: 'no_paired_identity_on_disk' })
           } catch {
             credentialSaveFailed = true
             await finish('failed', { closeCode: 515, reason: 'credential_save_failed' })
