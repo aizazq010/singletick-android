@@ -1,4 +1,4 @@
-// SingleTick V8.13 — isolated one-time local-WiFi QR pairing test.
+// SingleTick V8.14 — isolated one-time local-WiFi QR pairing test.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -33,11 +33,12 @@ function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 3, version: '8.13', phase, updatedAt: new Date().toISOString(),
+    schema: 3, version: '8.14', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
-    waWebVersion: selectedVersion, engineVersion: '6.7.23', pairingMode,
-    ...(traceCounter ? traceCounter.snapshot() : {})
+    waWebVersion: selectedVersion, engineVersion: '7.0.0-rc14', pairingMode,
+    ...(traceCounter ? traceCounter.snapshot() : {}),
+    ...(qrDisplay ? qrDisplay.snapshot() : {})
   }
   for (const [name, value] of Object.entries(fields)) {
     if (allowed.has(name) && (typeof value === 'string' || typeof value === 'number')) safe[name] = value

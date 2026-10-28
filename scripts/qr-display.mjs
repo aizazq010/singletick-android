@@ -46,6 +46,9 @@ export async function startQrDisplay({ host = choosePrivateLanIp(), token = rand
   if (!/^[a-zA-Z0-9_-]{16,64}$/.test(token)) throw new TypeError('InvalidDisplayToken')
   let currentPng = null
   let closed = false
+  let pageViews = 0
+  let qrRenderCount = 0
+  let lastRenderAt = 0
   const server = createServer((request, response) => {
     const path = (request.url || '').split('?')[0]
     if (request.method !== 'GET' || path !== '/' + token) {
@@ -53,6 +56,7 @@ export async function startQrDisplay({ host = choosePrivateLanIp(), token = rand
       response.end('Not found')
       return
     }
+    pageViews = Math.min(9999, pageViews + 1)
     response.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -77,7 +81,18 @@ export async function startQrDisplay({ host = choosePrivateLanIp(), token = rand
       if (closed) return
       if (typeof value !== 'string' || value.length < 20 || value.length > 8192)
         throw new TypeError('InvalidQrChallenge')
-      currentPng = await QRCode.toBuffer(value, { type: 'png', margin: 2, width: 360, errorCorrectionLevel: 'L' })
+      const nextPng = await QRCode.toBuffer(value, { type: 'png', margin: 2, width: 360, errorCorrectionLevel: 'L' })
+      if (closed) return
+      currentPng = nextPng
+      qrRenderCount = Math.min(9999, qrRenderCount + 1)
+      lastRenderAt = Date.now()
+    },
+    snapshot() {
+      return {
+        qrPageViews: pageViews,
+        qrRenderCount,
+        lastQrAgeSeconds: lastRenderAt ? Math.min(9999, Math.round((Date.now() - lastRenderAt) / 1000)) : -1
+      }
     },
     async close() {
       if (closed) return

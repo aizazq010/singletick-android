@@ -1,0 +1,11 @@
+{
+  "name": "singletick-v8-14-legacy-comparison",
+  "version": "0.8.14",
+  "private": true,
+  "type": "module",
+  "description": "CI-only legacy Baileys import comparison; never packaged into Android",
+  "dependencies": {
+    "@whiskeysockets/baileys": "6.7.23",
+    "pino": "9.5.0"
+  }
+}

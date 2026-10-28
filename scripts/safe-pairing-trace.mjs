@@ -1,4 +1,4 @@
-// SingleTick V8.13 — in-memory, allowlisted pairing-event classification.
+// SingleTick V8.14 — in-memory, allowlisted pairing-event classification.
 // This is deliberately NOT a general log sink. It never saves raw XML, PII,
 // messages, QR challenges or cryptographic material. Only bounded counters and
 // boolean results leave this module.
@@ -29,6 +29,8 @@ export function classifyReceivedTraceLine(line) {
     if (tag === 'notification' &&
         /\btype=(['"])companion_reg_refresh\1/.test(match[2])) return 'companion_reg_refresh'
     if (/<pair-success(?=[\s/>])/.test(xml)) return 'pair_success'
+    if (tag === 'iq' && /<pair-device(?=[\s/>])/.test(xml)) return 'pair_device'
+    if (tag === 'iq' && /\btype=(['"])error\1/.test(match[2])) return 'error_iq'
     if (tag === 'notification') return 'notification_other'
     return 'frame_other'
   }
@@ -37,6 +39,8 @@ export function classifyReceivedTraceLine(line) {
   if (!node || typeof node !== 'object' || typeof node.tag !== 'string') return null
   if (node.tag === 'notification' && node.attrs?.type === 'companion_reg_refresh') return 'companion_reg_refresh'
   if (hasTag(node, 'pair-success')) return 'pair_success'
+  if (node.tag === 'iq' && hasTag(node, 'pair-device')) return 'pair_device'
+  if (node.tag === 'iq' && node.attrs?.type === 'error') return 'error_iq'
   if (node.tag === 'notification') return 'notification_other'
   return 'frame_other'
 }
@@ -47,6 +51,8 @@ export function createSafePairingTrace(onSignal = () => {}) {
   let notificationCount = 0
   let refreshSeen = false
   let successSeen = false
+  let pairDeviceSeen = false
+  let errorIqFrames = 0
   return {
     // Pino destination contract. This method discards every original log line
     // before returning; only the allowlisted event category is counted.
@@ -59,6 +65,8 @@ export function createSafePairingTrace(onSignal = () => {}) {
       if (event === 'notification_other' || event === 'companion_reg_refresh') {
         notificationCount = Math.min(MAX_COUNT, notificationCount + 1)
       }
+      if (event === 'pair_device') pairDeviceSeen = true
+      if (event === 'error_iq') errorIqFrames = Math.min(MAX_COUNT, errorIqFrames + 1)
       if (event === 'companion_reg_refresh' && !refreshSeen) {
         refreshSeen = true
         try { onSignal('companion_reg_refresh') } catch {}
@@ -74,7 +82,9 @@ export function createSafePairingTrace(onSignal = () => {}) {
         traceRecvFrames: frameCount,
         traceNotificationFrames: notificationCount,
         companionRegRefreshSeen: refreshSeen,
-        pairSuccessSeen: successSeen
+        pairSuccessSeen: successSeen,
+        pairDeviceSeen,
+        traceErrorIqFrames: errorIqFrames
       }
     },
     stop() { active = false }

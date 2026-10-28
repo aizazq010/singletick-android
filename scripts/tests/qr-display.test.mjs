@@ -25,6 +25,11 @@ test('the one-time LAN page requires a secret and renders only synthetic QR data
     assert.match(html,/data:image\/png;base64,/)
     assert.match(page.headers.get('cache-control'),/no-store/)
     assert.doesNotMatch(html,/SYNTHETIC-QR-FOR-OFFLINE-TEST/)
+    const stats = display.snapshot()
+    assert.equal(stats.qrPageViews, 2)
+    assert.equal(stats.qrRenderCount, 1)
+    assert.ok(stats.lastQrAgeSeconds >= 0)
+    assert.doesNotMatch(JSON.stringify(stats), /offline_test_token|SYNTHETIC-QR/)
   } finally {
     await display.close()
   }
