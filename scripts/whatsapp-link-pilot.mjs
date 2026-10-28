@@ -1,4 +1,4 @@
-// SingleTick V8.14 — isolated one-time local-WiFi QR pairing test.
+// SingleTick V8.15 — QR pairing with durable credential updates and one 515 restart.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -7,7 +7,7 @@ import makeWASocket, {
 import pino from 'pino'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { normalizeStartConfig, needsRegistrationRestart, safeReason } from './link-policy.mjs'
+import { normalizeStartConfig, applyCredentialUpdate, shouldRetryRegistration, safeReason } from './link-policy.mjs'
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
 import { createSafePairingTrace } from './safe-pairing-trace.mjs'
@@ -33,9 +33,11 @@ function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 3, version: '8.14', phase, updatedAt: new Date().toISOString(),
+    schema: 4, version: '8.15', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
+    sessionConnected, newLoginSeen, credentialUpdateCount, credentialSaveFailed,
+    registeredCredentialsOnDisk, post515ReconnectAttempted,
     waWebVersion: selectedVersion, engineVersion: '7.0.0-rc14', pairingMode,
     ...(traceCounter ? traceCounter.snapshot() : {}),
     ...(qrDisplay ? qrDisplay.snapshot() : {})
@@ -61,13 +63,20 @@ let registered = false
 let pairingPhone = ''
 let saveCreds = null
 let ended = false
+let sessionConnected = false
+let newLoginSeen = false
+let credentialUpdateCount = 0
+let credentialSaveFailed = false
+let registeredCredentialsOnDisk = false
+let post515ReconnectAttempted = false
+let credentialWrites = Promise.resolve()
 
 async function finish(phase = 'stopped', fields = {}) {
   if (ended) return
   ended = true
   stopRequested = true
   try { traceCounter?.stop() } catch {}
-  try { if (saveCreds) await saveCreds() } catch {}
+  try { await credentialWrites; if (saveCreds) await saveCreds() } catch { credentialSaveFailed = true }
   try { socket?.end(undefined) } catch {}
   try { await qrDisplay?.close() } catch {}
   qrDisplayUrl = ''
@@ -97,9 +106,10 @@ try {
   milestone = 'starting'
   report('starting')
   mkdirSync(authFolder, {recursive:true, mode: 0o700})
-  const auth = await useMultiFileAuthState(authFolder)
+  let auth = await useMultiFileAuthState(authFolder)
   registered = !!auth.state.creds.registered
   registrationSeen = registered
+  registeredCredentialsOnDisk = registered
   if (config.mode === 'qr' && registered) {
     report('resume_required', {reason:'existing_registered_session'})
     process.exit(2)
@@ -140,9 +150,10 @@ try {
   traceCounter = createSafePairingTrace(() => {
     if (!ended && !registrationSeen) report(currentPhase)
   })
-  socket = makeWASocket({
+  async function connectWithStore(currentAuth) {
+  const thisSocket = makeWASocket({
     version: waVersion,
-    auth: auth.state,
+    auth: currentAuth.state,
     printQRInTerminal: false,
     browser: Browsers.ubuntu('Chrome'),
     logger: pino({ level: 'trace' }, traceCounter),
@@ -152,29 +163,38 @@ try {
     keepAliveIntervalMs: 25000,
     getMessage: async () => undefined
   })
-  milestone = registered ? 'connecting_saved_session' : 'waiting_for_pairing'
+  socket = thisSocket
+  saveCreds = currentAuth.saveCreds
+  milestone = currentAuth.state.creds.registered ? 'connecting_saved_session' : 'waiting_for_pairing'
   report(milestone)
-  socket.ev.on('creds.update', async () => {
-    registrationSeen = registrationSeen || Boolean(auth.state.creds.registered)
-    await auth.saveCreds()
-  })
-  socket.ev.on('connection.update', async update => {
-    if (ended || stopRequested) return
+  thisSocket.ev.on('creds.update', update => {
+    if (ended || socket !== thisSocket) return
+    credentialUpdateCount += 1
     try {
+      registrationSeen = applyCredentialUpdate(currentAuth.state.creds, update) || registrationSeen
+      credentialWrites = credentialWrites.then(() => currentAuth.saveCreds()).catch(() => {
+        credentialSaveFailed = true
+      })
+    } catch { credentialSaveFailed = true }
+  })
+  thisSocket.ev.on('connection.update', async update => {
+    if (ended || stopRequested || socket !== thisSocket) return
+    try {
+      if (update.isNewLogin) { newLoginSeen = true; milestone = 'pairing_acknowledged'; report('pairing_acknowledged') }
       if (update.qr) qrSeen = true
-      if (config.mode === 'qr' && update.qr) {
+      if (config.mode === 'qr' && update.qr && !post515ReconnectAttempted) {
         await qrDisplay.updateQr(update.qr)
         milestone = 'qr_available'
         report('qr_ready')
       }
-      registrationSeen = registrationSeen || Boolean(auth.state.creds.registered)
+      registrationSeen = registrationSeen || Boolean(currentAuth.state.creds.registered)
       if (config.mode === 'link' && !registered && update.qr && !startedPairing) {
         startedPairing = true
         pairingRequested = true
         milestone = 'requesting_pairing_code'
         report('requesting_pairing_code')
         // Server acknowledgement is NOT proof of successful registration.
-        const code = await socket.requestPairingCode(pairingPhone)
+        const code = await thisSocket.requestPairingCode(pairingPhone)
         if (ended || stopRequested) return
         if (typeof code !== 'string' || !/^[A-Za-z0-9-]{6,24}$/.test(code)) {
           report('failed', { reason: 'invalid_pairing_code_response' })
@@ -193,6 +213,8 @@ try {
         pairingPhone = ''
         registered = true
         registrationSeen = true
+        sessionConnected = true
+        registeredCredentialsOnDisk = Boolean(currentAuth.state.creds.registered)
         traceCounter?.stop()
         milestone = 'connected'
         report('connected')
@@ -204,10 +226,29 @@ try {
             String(update.lastDisconnect?.error?.message ?? '').includes('QR refs attempts ended')) {
           milestone = 'qr_refs_exhausted'
         }
-        if (needsRegistrationRestart(closeCode, !!auth.state.creds.registered || registered)) {
-          // Registration restart must be handled by a controlled new process,
-          // not overlapping sockets in this diagnostic prototype.
-          await finish('restart_required', { closeCode: 515, reason: 'registration_restart' })
+        if (closeCode === 515 && !post515ReconnectAttempted) {
+          // A successful QR pairing normally ends this socket with 515. Wait for
+          // the credential event, verify the disk snapshot, then open ONE new
+          // socket with those saved credentials. Never reuse the old socket.
+          try {
+            await credentialWrites
+            await currentAuth.saveCreds()
+            const restored = await useMultiFileAuthState(authFolder)
+            registeredCredentialsOnDisk = Boolean(restored.state.creds.registered)
+            if (shouldRetryRegistration(closeCode, registeredCredentialsOnDisk, post515ReconnectAttempted)) {
+              post515ReconnectAttempted = true
+              try { await qrDisplay?.close() } catch {}
+              qrDisplayUrl = ''
+              milestone = 'reconnecting_after_515'
+              report('reconnecting_after_515', { closeCode: 515, reason: 'registration_restart' })
+              await connectWithStore(restored)
+              return
+            }
+            await finish('registration_state_unavailable', { closeCode: 515, reason: 'no_registered_session' })
+          } catch {
+            credentialSaveFailed = true
+            await finish('failed', { closeCode: 515, reason: 'credential_save_failed' })
+          }
           return
         }
         await finish('disconnected', { closeCode, reason: safeReason(closeCode) })
@@ -216,6 +257,8 @@ try {
       await finish('failed', { reason: errorName(error) })
     }
   })
+  }
+  await connectWithStore(auth)
 } catch (error) {
   if (milestone === 'checking_wa_web_version') {
     milestone = 'wa_web_version_lookup_failed'

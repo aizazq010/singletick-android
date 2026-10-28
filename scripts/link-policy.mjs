@@ -17,3 +17,17 @@ export function safeReason(code) {
   if (code === 515) return 'registration_restart'
   return 'connection_closed'
 }
+
+export function applyCredentialUpdate(target, update) {
+  if (!target || typeof target !== 'object' || Array.isArray(target) ||
+      !update || typeof update !== 'object' || Array.isArray(update)) {
+    throw new TypeError('InvalidCredentialUpdate')
+  }
+  // Baileys emits a partial/full auth update. The store's saved creds object
+  // must reflect it before saveCreds() serializes that object.
+  Object.assign(target, update)
+  return target.registered === true
+}
+export function shouldRetryRegistration(code, storedRegistered, attempted) {
+  return code === 515 && storedRegistered === true && attempted === false
+}

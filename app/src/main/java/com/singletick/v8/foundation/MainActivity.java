@@ -153,11 +153,11 @@ public final class MainActivity extends Activity {
             if(status.has("sessionRegistered")) explanation+="\nSession registered: "+status.optBoolean("sessionRegistered",false);
             if(status.has("qrSeen")) explanation+="\nQR challenge received: "+status.optBoolean("qrSeen",false);
             if(status.has("pairingRequested")) explanation+="\nPairing requested: "+status.optBoolean("pairingRequested",false);
-            if("restart_required".equals(phase))
-                explanation+="\nRegistration restart required. Tap Resume saved session to try with retained credentials. Do not enter another linking code unless prompted.";
+            if("reconnecting_after_515".equals(phase))
+                explanation+="\nPairing succeeded; the app is automatically reconnecting using saved credentials. No new QR scan is needed.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.14 — WhatsApp status",explanation);
+            dialog("SingleTick V8.15 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -173,10 +173,12 @@ public final class MainActivity extends Activity {
             if (data.length > 4096) throw new java.io.IOException("UnexpectedReportSize");
             JSONObject status = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
             String[] safeKeys = {"phase", "closeCode", "reason", "elapsedSeconds", "pairingMode",
-                "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "waWebVersion", "engineVersion",
+                "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "sessionConnected",
+                "newLoginSeen", "credentialUpdateCount", "credentialSaveFailed",
+                "registeredCredentialsOnDisk", "post515ReconnectAttempted", "waWebVersion", "engineVersion",
                 "traceRecvFrames", "traceNotificationFrames", "companionRegRefreshSeen", "pairSuccessSeen",
                 "pairDeviceSeen", "traceErrorIqFrames", "qrPageViews", "qrRenderCount", "lastQrAgeSeconds"};
-            StringBuilder output = new StringBuilder("V8.14 safe QR diagnostics\n");
+            StringBuilder output = new StringBuilder("V8.15 safe QR diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
@@ -198,7 +200,7 @@ public final class MainActivity extends Activity {
         Intent request = new Intent(this,WhatsAppLinkService.class).setAction(WhatsAppLinkService.RESUME);
         try {
             startForegroundService(request);
-            dialog("Resume requested", "The service will attempt the app-private saved session. No phone number or new pairing code is requested. If credentials are not yet registered, the report will say resume_unavailable.");
+            dialog("Resume requested", "This explicitly resumes an app-private registered session. Normal 515 recovery now happens automatically; no QR scan is required after a successful credential save.");
         } catch (RuntimeException error) {
             dialog("Unable to resume", error.getClass().getSimpleName());
         }
@@ -224,7 +226,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.14 · Temporary PC QR pairing test", 14, MUTE, false));
+        root.addView(text("V8.15 · Temporary PC QR pairing test", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -325,7 +327,7 @@ public final class MainActivity extends Activity {
 
         root.addView(gap(12));
         root.addView(card("WHATSAPP LINKING · SAFE EVENT DIAGNOSTIC",
-            "Compare the official Baileys 7.0.0-rc14 pairing path, incoming frames and local QR page counters. No chat or HOLD features yet."));
+            "Diagnose safe pairing, credential persistence and one automatic 515 registration reconnect. No chat or HOLD features yet."));
         Button startPair = new Button(this);
         startPair.setAllCaps(false);
         startPair.setText("Start QR pairing (PC display)");
