@@ -46,7 +46,7 @@ public final class WhatsAppLinkService extends Service {
             if (!dir.isDirectory() && !dir.mkdirs()) return;
             String p = phase.replaceAll("[^A-Za-z0-9_]", "_");
             String s = reason.replaceAll("[^A-Za-z0-9_]", "_");
-            String json = "{\"schema\":1,\"version\":\"8.19\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
+            String json = "{\"schema\":1,\"version\":\"8.20\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
             try (FileOutputStream out = new FileOutputStream(new File(dir, "connection-report.json"),false)) {
                 out.write(json.getBytes(StandardCharsets.UTF_8));
             }
@@ -71,7 +71,7 @@ public final class WhatsAppLinkService extends Service {
         // bypass OS process kills or guarantee network delivery.
         try {
             diagnosticCpuLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
-                "SingleTick:V819Diagnostic");
+                "SingleTick:V820RecoveryPilot");
             diagnosticCpuLock.setReferenceCounted(false);
             diagnosticCpuLock.acquire(20L * 60L * 1000L);
         } catch (RuntimeException error) {
@@ -147,8 +147,8 @@ public final class WhatsAppLinkService extends Service {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification note = new Notification.Builder(this,CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("SingleTick V8.19 · CPU health test")
-            .setContentText("Time-limited CPU wake lock; tap Stop to release")
+            .setContentTitle("SingleTick V8.20 · recovery test")
+            .setContentText("408/428 recovery; CPU wake lock up to 20 min")
             .setOngoing(true)
             .setContentIntent(open)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Stop",stop)

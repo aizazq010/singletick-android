@@ -155,11 +155,11 @@ public final class MainActivity extends Activity {
             if(status.has("pairingRequested")) explanation+="\nPairing requested: "+status.optBoolean("pairingRequested",false);
             if("reconnecting_after_515".equals(phase))
                 explanation+="\nPairing succeeded; reconnecting with saved credentials. No new QR scan is needed.";
-            if("recovering_after_408".equals(phase))
-                explanation+="\nConnection timed out. SingleTick is attempting a bounded automatic recovery using saved credentials.";
+            if("recovering_after_408".equals(phase) || "recovering_after_428".equals(phase))
+                explanation+="\nThe connection closed. SingleTick is attempting a bounded recovery using saved credentials; do not scan a new QR.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.19 — WhatsApp status",explanation);
+            dialog("SingleTick V8.20 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -192,7 +192,7 @@ public final class MainActivity extends Activity {
                 "traceReceivedIqResultCount", "traceLastInboundAgeSeconds", "traceLastPingSentAgeSeconds",
                 "companionRegRefreshSeen", "pairSuccessSeen",
                 "pairDeviceSeen", "traceErrorIqFrames", "qrPageViews", "qrRenderCount", "lastQrAgeSeconds"};
-            StringBuilder output = new StringBuilder("V8.19 safe Android CPU / 408 diagnostics\n");
+            StringBuilder output = new StringBuilder("V8.20 safe Android CPU / 408 / 428 diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
@@ -240,7 +240,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.19 · Bounded CPU wake test", 14, MUTE, false));
+        root.addView(text("V8.20 · Bounded 408/428 recovery test", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -341,7 +341,7 @@ public final class MainActivity extends Activity {
 
         root.addView(gap(12));
         root.addView(card("WHATSAPP LINKING · SAFE EVENT DIAGNOSTIC",
-            "Diagnose saved-session recovery after transient 408 timeouts with at most 3 bounded retries. No chats or HOLD yet."));
+            "Diagnose saved-session recovery after transient 408/428 disconnects with at most 3 bounded retries. No chats or HOLD yet."));
         Button startPair = new Button(this);
         startPair.setAllCaps(false);
         startPair.setText("Start QR pairing (PC display)");

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {normalizeStartConfig,needsRegistrationRestart,safeReason,applyCredentialUpdate,shouldRetryRegistration,hasPairedIdentity,timeoutRecoveryDelayMs,MAX_TIMEOUT_RECOVERIES} from '../link-policy.mjs'
+import {normalizeStartConfig,needsRegistrationRestart,safeReason,applyCredentialUpdate,shouldRetryRegistration,hasPairedIdentity,transientRecoveryDelayMs,MAX_TRANSIENT_RECOVERIES} from '../link-policy.mjs'
 test('explicit mode and digits only',()=>{
   assert.deepEqual(normalizeStartConfig({mode:'resume'}),{mode:'resume'})
   assert.deepEqual(normalizeStartConfig({mode:'link',phone:'923001234567'}),{mode:'link',phone:'923001234567'})
@@ -44,11 +44,13 @@ test('only one post-515 reconnect with confirmed stored registration',()=>{
  }
 })
 
-test('408 recovery is bounded, only for an already paired identity',()=>{
- assert.equal(MAX_TIMEOUT_RECOVERIES,3)
- assert.deepEqual([0,1,2,3].map(n=>timeoutRecoveryDelayMs(408,true,n)),[2000,5000,10000,null])
- for(const [code,paired,retries] of [[408,false,0],[401,true,0],[515,true,0],[408,true,-1],[408,true,10]]) {
-   assert.equal(timeoutRecoveryDelayMs(code,paired,retries),null)
+test('408 and 428 recovery is bounded, only for an already paired identity',()=>{
+ assert.equal(MAX_TRANSIENT_RECOVERIES,3)
+ for (const code of [408,428]) {
+   assert.deepEqual([0,1,2,3].map(n=>transientRecoveryDelayMs(code,true,n)),[2000,5000,10000,null])
+ }
+ for(const [code,paired,retries] of [[408,false,0],[428,false,0],[401,true,0],[515,true,0],[500,true,0],[428,true,-1],[428,true,10]]) {
+   assert.equal(transientRecoveryDelayMs(code,paired,retries),null)
  }
 })
 

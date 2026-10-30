@@ -30,6 +30,8 @@ test('Android health samples are fresh, bounded and privacy-safe', () => {
   assert.doesNotMatch(JSON.stringify(report), /DO_NOT_LEAK|private-auth-token/)
   assert.equal(safeAndroidPowerSnapshot(raw, 230000).androidProbeFresh, false)
   assert.equal(safeAndroidPowerSnapshot(raw, 230000).androidScreenInteractive, 'unknown')
+  assert.equal(safeAndroidPowerSnapshot(raw, 230000).androidHealthSamples, 7)
+  assert.equal(safeAndroidPowerSnapshot(raw, 230000).androidWakeLockHeld, 'unknown')
   assert.equal(safeAndroidPowerSnapshot(null).androidProbeFresh, false)
 })
 

@@ -39,11 +39,14 @@ export function hasPairedIdentity(creds) {
     Array.isArray(creds.signalIdentities) && creds.signalIdentities.length > 0)
 }
 
-export const MAX_TIMEOUT_RECOVERIES = 3
-export function timeoutRecoveryDelayMs(closeCode, pairedIdentitySaved, retriesAlreadyMade) {
-  if (closeCode !== 408 || pairedIdentitySaved !== true ||
+// 408 (keepalive/connection timeout) and 428 (socket closed) can both be
+// transient after a previously paired device has saved credentials. Never
+// retry 401 (logged out), 515 (registration restart), or an unknown close.
+export const MAX_TRANSIENT_RECOVERIES = 3
+export function transientRecoveryDelayMs(closeCode, pairedIdentitySaved, retriesAlreadyMade) {
+  if ((closeCode !== 408 && closeCode !== 428) || pairedIdentitySaved !== true ||
       !Number.isInteger(retriesAlreadyMade) || retriesAlreadyMade < 0 ||
-      retriesAlreadyMade >= MAX_TIMEOUT_RECOVERIES) return null
+      retriesAlreadyMade >= MAX_TRANSIENT_RECOVERIES) return null
   return [2000, 5000, 10000][retriesAlreadyMade]
 }
 

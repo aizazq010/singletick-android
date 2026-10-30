@@ -1,4 +1,4 @@
-// SingleTick V8.19 — bounded Android CPU wake test and 408 event correlation.
+// SingleTick V8.20 — bounded recovery for 408/428 and accurate power samples.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -7,7 +7,7 @@ import makeWASocket, {
 import pino from 'pino'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, timeoutRecoveryDelayMs, safeReason } from './link-policy.mjs'
+import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, transientRecoveryDelayMs, MAX_TRANSIENT_RECOVERIES, safeReason } from './link-policy.mjs'
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
 import { createSafePairingTrace } from './safe-pairing-trace.mjs'
@@ -44,7 +44,7 @@ function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 8, version: '8.19', phase, updatedAt: new Date().toISOString(),
+    schema: 8, version: '8.20', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
     sessionConnected, everConnected, connectionOpenCount, lastConnectedSeconds,
@@ -195,7 +195,7 @@ try {
   traceCounter = createSafePairingTrace(() => {
     if (!ended && !registrationSeen) report(currentPhase)
   })
-  async function connectWithStore(currentAuth, fromTimeoutRecovery = false) {
+  async function connectWithStore(currentAuth, fromTransientRecovery = false) {
   const thisSocket = makeWASocket({
     version: waVersion,
     auth: currentAuth.state,
@@ -262,7 +262,7 @@ try {
         everConnected = true
         connectionOpenCount += 1
         currentConnectionOpenedAt = Date.now()
-        if (fromTimeoutRecovery) automaticRecoverySuccessCount += 1
+        if (fromTransientRecovery) automaticRecoverySuccessCount += 1
         pairedCredentialsOnDisk = hasPairedIdentity(currentAuth.state.creds)
         milestone = 'connected'
         report('connected')
@@ -274,6 +274,9 @@ try {
           const message = String(update.lastDisconnect?.error?.message ?? '')
           lastTimeoutSource = message === 'Connection was lost' ?
             'baileys_keepalive_watchdog' : 'other_408'
+        } else {
+          // Never imply an earlier 408 watchdog caused the current 428 close.
+          lastTimeoutSource = 'not_408'
         }
         const lastTrace = traceCounter?.snapshot()
         lastInboundAgeAtDisconnectSeconds = lastTrace?.traceLastInboundAgeSeconds ?? -1
@@ -317,16 +320,16 @@ try {
           }
           return
         }
-        const recoveryDelay = timeoutRecoveryDelayMs(
+        const recoveryDelay = transientRecoveryDelayMs(
           closeCode, hasPairedIdentity(currentAuth.state.creds), automaticReconnectCount
         )
         if (recoveryDelay !== null && !ended && !stopRequested) {
           // Baileys does not auto-reconnect. Reuse verified app-private auth
           // with a bounded, increasing delay; NEVER request a fresh QR here.
           automaticReconnectCount += 1
-          milestone = 'recovering_after_408'
-          report('recovering_after_408', {
-            closeCode: 408, reason: 'connection_timeout', attempt: automaticReconnectCount
+          milestone = `recovering_after_${closeCode}`
+          report(milestone, {
+            closeCode, reason: safeReason(closeCode), attempt: automaticReconnectCount
           })
           try {
             await credentialWrites
@@ -341,13 +344,14 @@ try {
             if (ended || stopRequested || socket !== thisSocket) return
             await connectWithStore(restored, true)
           } catch {
-            await finish('recovery_failed', { closeCode: 408, reason: 'recovery_setup_failed' })
+            await finish('recovery_failed', { closeCode, reason: 'recovery_setup_failed' })
           }
           return
         }
-        if (closeCode === 408 && hasPairedIdentity(currentAuth.state.creds) &&
-            automaticReconnectCount >= 3) {
-          await finish('recovery_exhausted', { closeCode: 408, reason: 'connection_timeout' })
+        if ((closeCode === 408 || closeCode === 428) &&
+            hasPairedIdentity(currentAuth.state.creds) &&
+            automaticReconnectCount >= MAX_TRANSIENT_RECOVERIES) {
+          await finish('recovery_exhausted', { closeCode, reason: safeReason(closeCode) })
           return
         }
         await finish('disconnected', { closeCode, reason: safeReason(closeCode) })

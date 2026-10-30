@@ -55,7 +55,15 @@ export function safeAndroidPowerSnapshot(raw, atMs = Date.now()) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
       !Number.isFinite(raw.sampledAt) || !Number.isFinite(atMs)) return unknown
   const age = Math.round((atMs - raw.sampledAt) / 1000)
-  if (age < 0 || age > 20) return { ...unknown, androidSampleAgeSeconds: Math.min(86400, Math.max(0, age)) }
+  const recordedSamples = Number.isInteger(raw.samples) ?
+    Math.min(999999, Math.max(0, raw.samples)) : 0
+  if (age < 0 || age > 20) return {
+    ...unknown,
+    androidSampleAgeSeconds: Math.min(86400, Math.max(0, age)),
+    // The last recorded count is useful even when the *state* is stale.
+    // Never present stale screen/wake/battery fields as current readings.
+    androidHealthSamples: recordedSamples
+  }
   const safeBool = value => typeof value === 'boolean' ? value : 'unknown'
   return {
     androidProbeFresh: true,
@@ -64,7 +72,6 @@ export function safeAndroidPowerSnapshot(raw, atMs = Date.now()) {
     androidDeviceIdle: safeBool(raw.deviceIdleMode),
     androidWakeLockHeld: safeBool(raw.wakeLockHeld),
     androidBatteryOptimizationExempt: safeBool(raw.batteryOptimizationExempt),
-    androidHealthSamples: Number.isInteger(raw.samples) ?
-      Math.min(999999, Math.max(0, raw.samples)) : 0
+    androidHealthSamples: recordedSamples
   }
 }
