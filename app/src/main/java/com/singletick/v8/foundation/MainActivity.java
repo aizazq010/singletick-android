@@ -159,7 +159,7 @@ public final class MainActivity extends Activity {
                 explanation+="\nConnection timed out. SingleTick is attempting a bounded automatic recovery using saved credentials.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.18 — WhatsApp status",explanation);
+            dialog("SingleTick V8.19 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -179,15 +179,20 @@ public final class MainActivity extends Activity {
                 "everConnected", "connectionOpenCount", "lastConnectedSeconds",
                 "automaticReconnectCount", "automaticRecoverySuccessCount", "lastDisconnectStatus",
                 "lastTimeoutSource", "lastInboundAgeAtDisconnectSeconds", "lastPingSentAgeAtDisconnectSeconds",
+                "lastAndroidScreenAtDisconnect", "lastAndroidWakeLockAtDisconnect",
+                "lastAndroidSampleAgeAtDisconnectSeconds",
                 "newLoginSeen", "credentialUpdateCount", "credentialSaveFailed",
                 "pairedCredentialsOnDisk", "post515ReconnectAttempted", "waWebVersion", "engineVersion",
                 "nodeHeartbeatSamples", "eventLoopLastLagMs", "eventLoopMaxLagMs",
                 "eventLoopStallsOver5s", "eventLoopStallsOver25s", "lastNodeHeartbeatAgeSeconds",
+                "androidProbeFresh", "androidSampleAgeSeconds", "androidHealthSamples",
+                "androidScreenInteractive", "androidDeviceIdle", "androidWakeLockHeld",
+                "androidBatteryOptimizationExempt",
                 "traceRecvFrames", "traceNotificationFrames", "traceKeepAlivePingSentCount",
                 "traceReceivedIqResultCount", "traceLastInboundAgeSeconds", "traceLastPingSentAgeSeconds",
                 "companionRegRefreshSeen", "pairSuccessSeen",
                 "pairDeviceSeen", "traceErrorIqFrames", "qrPageViews", "qrRenderCount", "lastQrAgeSeconds"};
-            StringBuilder output = new StringBuilder("V8.18 safe 408 timeout diagnostics\n");
+            StringBuilder output = new StringBuilder("V8.19 safe Android CPU / 408 diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
@@ -235,7 +240,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.18 · 408 timeout investigation", 14, MUTE, false));
+        root.addView(text("V8.19 · Bounded CPU wake test", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));

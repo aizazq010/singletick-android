@@ -39,3 +39,32 @@ export function createRuntimeHealthTracker({ now = () => performance.now(), inte
     }
   }
 }
+
+// Strictly allowlist device-power fields supplied by the separate Android
+// foreground service. Stale/missing samples are explicitly UNKNOWN.
+export function safeAndroidPowerSnapshot(raw, atMs = Date.now()) {
+  const unknown = {
+    androidProbeFresh: false,
+    androidSampleAgeSeconds: -1,
+    androidScreenInteractive: 'unknown',
+    androidDeviceIdle: 'unknown',
+    androidWakeLockHeld: 'unknown',
+    androidBatteryOptimizationExempt: 'unknown',
+    androidHealthSamples: 0
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+      !Number.isFinite(raw.sampledAt) || !Number.isFinite(atMs)) return unknown
+  const age = Math.round((atMs - raw.sampledAt) / 1000)
+  if (age < 0 || age > 20) return { ...unknown, androidSampleAgeSeconds: Math.min(86400, Math.max(0, age)) }
+  const safeBool = value => typeof value === 'boolean' ? value : 'unknown'
+  return {
+    androidProbeFresh: true,
+    androidSampleAgeSeconds: age,
+    androidScreenInteractive: safeBool(raw.screenInteractive),
+    androidDeviceIdle: safeBool(raw.deviceIdleMode),
+    androidWakeLockHeld: safeBool(raw.wakeLockHeld),
+    androidBatteryOptimizationExempt: safeBool(raw.batteryOptimizationExempt),
+    androidHealthSamples: Number.isInteger(raw.samples) ?
+      Math.min(999999, Math.max(0, raw.samples)) : 0
+  }
+}

@@ -9,7 +9,10 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
+import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -31,6 +34,9 @@ public final class WhatsAppLinkService extends Service {
     private static final int ID = 409;
     private static final String CHANNEL = "singletick_whatsapp_pilot";
     private boolean attempted = false;
+    private volatile boolean powerMonitorRunning = false;
+    private Thread powerMonitorThread;
+    private PowerManager.WakeLock diagnosticCpuLock;
     @Override public IBinder onBind(Intent intent) { return null; }
 
     private File dataDir() { return new File(getFilesDir(), "wa-pilot"); }
@@ -40,7 +46,7 @@ public final class WhatsAppLinkService extends Service {
             if (!dir.isDirectory() && !dir.mkdirs()) return;
             String p = phase.replaceAll("[^A-Za-z0-9_]", "_");
             String s = reason.replaceAll("[^A-Za-z0-9_]", "_");
-            String json = "{\"schema\":1,\"version\":\"8.12\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
+            String json = "{\"schema\":1,\"version\":\"8.19\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
             try (FileOutputStream out = new FileOutputStream(new File(dir, "connection-report.json"),false)) {
                 out.write(json.getBytes(StandardCharsets.UTF_8));
             }
@@ -55,6 +61,65 @@ public final class WhatsAppLinkService extends Service {
             }
         } catch (Exception error) {
             Log.e("SingleTick", "Cannot request pilot stop: "+error.getClass().getSimpleName());
+        }
+    }
+    private void startPowerMonitor() {
+        PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+        if (power == null) return;
+        // A user-initiated, at-most-20-minute diagnostic window. The partial
+        // wake lock prevents CPU sleep when the display turns off; it does not
+        // bypass OS process kills or guarantee network delivery.
+        try {
+            diagnosticCpuLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                "SingleTick:V819Diagnostic");
+            diagnosticCpuLock.setReferenceCounted(false);
+            diagnosticCpuLock.acquire(20L * 60L * 1000L);
+        } catch (RuntimeException error) {
+            diagnosticCpuLock = null;
+        }
+        powerMonitorRunning = true;
+        powerMonitorThread = new Thread(() -> {
+            int samples = 0;
+            while (powerMonitorRunning) {
+                try {
+                    samples = Math.min(999999, samples + 1);
+                    JSONObject status = new JSONObject();
+                    status.put("sampledAt", System.currentTimeMillis());
+                    status.put("androidElapsedRealtimeMs", SystemClock.elapsedRealtime());
+                    status.put("samples", samples);
+                    status.put("screenInteractive", power.isInteractive());
+                    status.put("deviceIdleMode", power.isDeviceIdleMode());
+                    status.put("wakeLockHeld",
+                        diagnosticCpuLock != null && diagnosticCpuLock.isHeld());
+                    status.put("batteryOptimizationExempt",
+                        power.isIgnoringBatteryOptimizations(getPackageName()));
+                    File dir = dataDir();
+                    if (dir.isDirectory() || dir.mkdirs()) {
+                        File temp = new File(dir,"android-health.json.tmp");
+                        File target = new File(dir,"android-health.json");
+                        try (FileOutputStream out = new FileOutputStream(temp,false)) {
+                            out.write(status.toString().getBytes(StandardCharsets.UTF_8));
+                        }
+                        temp.renameTo(target);
+                    }
+                    Thread.sleep(5000);
+                } catch (InterruptedException stopped) {
+                    return;
+                } catch (Exception ignored) {
+                    try { Thread.sleep(5000); } catch (InterruptedException stopped) {return;}
+                }
+            }
+        },"singletick-android-power-monitor");
+        powerMonitorThread.setDaemon(true);
+        powerMonitorThread.start();
+    }
+    private void stopPowerMonitor() {
+        powerMonitorRunning = false;
+        if (powerMonitorThread != null) powerMonitorThread.interrupt();
+        if (diagnosticCpuLock != null) {
+            try { if (diagnosticCpuLock.isHeld()) diagnosticCpuLock.release(); }
+            catch (RuntimeException ignored) {}
+            diagnosticCpuLock = null;
         }
     }
     @Override public int onStartCommand(Intent intent, int flags, int id) {
@@ -82,8 +147,8 @@ public final class WhatsAppLinkService extends Service {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification note = new Notification.Builder(this,CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("SingleTick V8.18 · 408 diagnostics")
-            .setContentText("Linked-device pairing pilot; tap Stop to disconnect")
+            .setContentTitle("SingleTick V8.19 · CPU health test")
+            .setContentText("Time-limited CPU wake lock; tap Stop to release")
             .setOngoing(true)
             .setContentIntent(open)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Stop",stop)
@@ -96,6 +161,7 @@ public final class WhatsAppLinkService extends Service {
             writeStatus("failed","foreground_denied");
             stopSelf();return START_NOT_STICKY;
         }
+        startPowerMonitor();
         final String validatedPhone=phone;
         new Thread(()->runEngine(validatedPhone,resume,qrMode),"singletick-whatsapp-pilot").start();
         return START_NOT_STICKY;
@@ -165,10 +231,12 @@ public final class WhatsAppLinkService extends Service {
         } catch(Exception|UnsatisfiedLinkError error){
             writeStatus("failed",error.getClass().getSimpleName());
         } finally {
+            stopPowerMonitor();
             stopSelf();
         }
     }
     @Override public void onDestroy(){
+        stopPowerMonitor();
         super.onDestroy();
         if(attempted) android.os.Process.killProcess(android.os.Process.myPid());
     }

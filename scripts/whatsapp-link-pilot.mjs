@@ -1,4 +1,4 @@
-// SingleTick V8.18 — privacy-safe diagnostics for recurring 408 timeouts.
+// SingleTick V8.19 — bounded Android CPU wake test and 408 event correlation.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -11,13 +11,14 @@ import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldR
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
 import { createSafePairingTrace } from './safe-pairing-trace.mjs'
-import { createRuntimeHealthTracker } from './runtime-health.mjs'
+import { createRuntimeHealthTracker, safeAndroidPowerSnapshot } from './runtime-health.mjs'
 
 const root = process.cwd()
 const reportFile = join(root, 'connection-report.json')
 const configFile = join(root, 'connection-config.json')
 const stopFile = join(root, 'stop-request')
 const authFolder = join(root, 'auth_info')
+const androidHealthFile = join(root, 'android-health.json')
 const createdAt = Date.now()
 let milestone = 'initializing'
 let qrSeen = false
@@ -31,12 +32,19 @@ let traceCounter = null
 let currentPhase = 'initializing'
 const runtimeHealth = createRuntimeHealthTracker()
 let lastReportAt = 0
+function androidPowerSnapshot() {
+  try {
+    return safeAndroidPowerSnapshot(JSON.parse(readFileSync(androidHealthFile, 'utf8')))
+  } catch {
+    return safeAndroidPowerSnapshot(null)
+  }
+}
 
 function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 7, version: '8.18', phase, updatedAt: new Date().toISOString(),
+    schema: 8, version: '8.19', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
     sessionConnected, everConnected, connectionOpenCount, lastConnectedSeconds,
@@ -45,8 +53,11 @@ function report(phase, fields = {}) {
     pairedCredentialsOnDisk, post515ReconnectAttempted,
     lastTimeoutSource, lastInboundAgeAtDisconnectSeconds,
     lastPingSentAgeAtDisconnectSeconds,
+    lastAndroidScreenAtDisconnect, lastAndroidWakeLockAtDisconnect,
+    lastAndroidSampleAgeAtDisconnectSeconds,
     waWebVersion: selectedVersion, engineVersion: '7.0.0-rc14', pairingMode,
     ...runtimeHealth.snapshot(),
+    ...androidPowerSnapshot(),
     ...(traceCounter ? traceCounter.snapshot() : {}),
     ...(qrDisplay ? qrDisplay.snapshot() : {})
   }
@@ -89,6 +100,9 @@ let credentialWrites = Promise.resolve()
 let lastTimeoutSource = 'none'
 let lastInboundAgeAtDisconnectSeconds = -1
 let lastPingSentAgeAtDisconnectSeconds = -1
+let lastAndroidScreenAtDisconnect = 'unknown'
+let lastAndroidWakeLockAtDisconnect = 'unknown'
+let lastAndroidSampleAgeAtDisconnectSeconds = -1
 
 // A long scheduling pause can cause Baileys' keepalive watchdog to fire. The
 // monotonic heartbeat distinguishes event-loop stalls from server silence.
@@ -264,6 +278,10 @@ try {
         const lastTrace = traceCounter?.snapshot()
         lastInboundAgeAtDisconnectSeconds = lastTrace?.traceLastInboundAgeSeconds ?? -1
         lastPingSentAgeAtDisconnectSeconds = lastTrace?.traceLastPingSentAgeSeconds ?? -1
+        const lastPower = androidPowerSnapshot()
+        lastAndroidScreenAtDisconnect = lastPower.androidScreenInteractive
+        lastAndroidWakeLockAtDisconnect = lastPower.androidWakeLockHeld
+        lastAndroidSampleAgeAtDisconnectSeconds = lastPower.androidSampleAgeSeconds
         if (currentConnectionOpenedAt) {
           lastConnectedSeconds = Math.max(0,Math.round((Date.now() - currentConnectionOpenedAt) / 1000))
           currentConnectionOpenedAt = 0

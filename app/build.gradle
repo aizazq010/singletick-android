@@ -5,11 +5,11 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
     defaultConfig {
-        applicationId 'com.singletick.v8.qrdiag818'
+        applicationId 'com.singletick.v8.qrdiag819'
         minSdk 26
         targetSdk 35
-        versionCode 20
-        versionName '0.8.18-timeout-diagnostics'
+        versionCode 21
+        versionName '0.8.19-cpu-health-pilot'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
