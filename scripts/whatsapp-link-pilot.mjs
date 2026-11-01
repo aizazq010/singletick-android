@@ -1,4 +1,6 @@
-// SingleTick V8.20 — bounded recovery for 408/428 and accurate power samples.
+// SingleTick V8.21 — persistent link: transient closes retry forever with capped
+// backoff (never a terminal lifetime cap), startup waits for the network, and
+// CPU-suspend gaps are measured with a wall-vs-monotonic clock comparison.
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
@@ -7,7 +9,7 @@ import makeWASocket, {
 import pino from 'pino'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, transientRecoveryDelayMs, MAX_TRANSIENT_RECOVERIES, safeReason } from './link-policy.mjs'
+import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, transientRecoveryDelayMs, recoveryStreakAfterClose, RECOVERY_BACKOFF_MS, safeReason } from './link-policy.mjs'
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
 import { createSafePairingTrace } from './safe-pairing-trace.mjs'
@@ -17,6 +19,8 @@ const root = process.cwd()
 const reportFile = join(root, 'connection-report.json')
 const configFile = join(root, 'connection-config.json')
 const stopFile = join(root, 'stop-request')
+const networkHintFile = join(root, 'network-hint')
+const autostartFile = join(root, 'autostart')
 const authFolder = join(root, 'auth_info')
 const androidHealthFile = join(root, 'android-health.json')
 const createdAt = Date.now()
@@ -44,11 +48,12 @@ function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 8, version: '8.20', phase, updatedAt: new Date().toISOString(),
+    schema: 8, version: '8.21', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
     sessionConnected, everConnected, connectionOpenCount, lastConnectedSeconds,
-    automaticReconnectCount, automaticRecoverySuccessCount, lastDisconnectStatus,
+    automaticReconnectCount, automaticRecoverySuccessCount, consecutiveRecoveryFailures, lastDisconnectStatus,
+    recentEvents,
     newLoginSeen, credentialUpdateCount, credentialSaveFailed,
     pairedCredentialsOnDisk, post515ReconnectAttempted,
     lastTimeoutSource, lastInboundAgeAtDisconnectSeconds,
@@ -103,12 +108,30 @@ let lastPingSentAgeAtDisconnectSeconds = -1
 let lastAndroidScreenAtDisconnect = 'unknown'
 let lastAndroidWakeLockAtDisconnect = 'unknown'
 let lastAndroidSampleAgeAtDisconnectSeconds = -1
+let consecutiveRecoveryFailures = 0
+let wakeBackoff = null
+// Bounded, privacy-safe ring of recent lifecycle events: "<elapsed s>:<name>".
+const recentEvents = []
+function pushEvent(name) {
+  const safeName = String(name).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 40)
+  recentEvents.push(`${Math.max(0, Math.round((Date.now() - createdAt) / 1000))}:${safeName}`)
+  while (recentEvents.length > 12) recentEvents.shift()
+}
+// Interruptible backoff. A network-available hint from Android ends it early.
+function waitBackoff(ms) {
+  return new Promise(resolve => {
+    const timer = setTimeout(done, ms)
+    function done() { clearTimeout(timer); if (wakeBackoff === done) wakeBackoff = null; resolve() }
+    wakeBackoff = done
+  })
+}
 
 // A long scheduling pause can cause Baileys' keepalive watchdog to fire. The
 // monotonic heartbeat distinguishes event-loop stalls from server silence.
 const heartbeatTimer = setInterval(() => {
   if (ended || stopRequested) return
-  runtimeHealth.tick()
+  const suspendMs = runtimeHealth.tick()
+  if (suspendMs > 0) pushEvent(`suspend_gap_${Math.round(suspendMs / 1000)}s`)
   if (sessionConnected && Date.now() - lastReportAt >= 15000) {
     try { report(currentPhase) } catch {}
   }
@@ -126,18 +149,25 @@ async function finish(phase = 'stopped', fields = {}) {
   try { await qrDisplay?.close() } catch {}
   qrDisplayUrl = ''
   try { unlinkSync(stopFile) } catch {}
+  // finish() is only reached for terminal outcomes (stop, 401, unrecoverable).
+  // A SIGTERM from the OS is 'interrupted' and keeps autostart so Android may restart us.
+  if (phase !== 'interrupted') { try { unlinkSync(autostartFile) } catch {} }
   report(phase, fields)
   // As a diagnostic pilot, exit the dedicated Android :whatsapppilot process.
   // Credentials remain only in the app's private storage.
   setTimeout(() => process.exit(0), 250).unref()
 }
 const shutdownPoll = setInterval(() => {
+  if (existsSync(networkHintFile)) {
+    try { unlinkSync(networkHintFile) } catch {}
+    if (wakeBackoff) { pushEvent('network_hint_wake'); wakeBackoff() }
+  }
   if (existsSync(stopFile) && !stopRequested) {
     stopRequested = true
     finish('stopped').catch(() => process.exit(1))
   }
 }, 750)
-process.on('SIGTERM', () => { finish('stopped').catch(() => {}) })
+process.on('SIGTERM', () => { finish('interrupted').catch(() => {}) })
 
 try {
   // Read, then delete the config *before* any validation or network activity.
@@ -168,14 +198,29 @@ try {
   // presenting a pairing code for a protocol version the server might reject.
   milestone = 'checking_wa_web_version'
   report('checking_wa_web_version')
-  const versionResponse = await Promise.race([
-    fetchLatestWaWebVersion(),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('WaWebVersionLookupTimeout')), 12000))
-  ])
-  if (versionResponse?.isLatest !== true || versionResponse?.error) {
-    throw new Error('WaWebVersionLookupUnverified')
+  // Pairing modes fail closed on an unverified WA Web version. A RESUME of an
+  // already-paired session instead waits for the network and retries, because
+  // an always-on service must survive starting while offline.
+  let waVersion
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const versionResponse = await Promise.race([
+        fetchLatestWaWebVersion(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('WaWebVersionLookupTimeout')), 12000))
+      ])
+      if (versionResponse?.isLatest !== true || versionResponse?.error) {
+        throw new Error('WaWebVersionLookupUnverified')
+      }
+      waVersion = validatedWebVersion(versionResponse)
+      break
+    } catch (error) {
+      if (config.mode !== 'resume' || ended || stopRequested) throw error
+      pushEvent('version_lookup_retry')
+      report('waiting_for_network', { reason: 'wa_web_version_lookup_failed' })
+      await waitBackoff(RECOVERY_BACKOFF_MS[Math.min(attempt, RECOVERY_BACKOFF_MS.length - 1)])
+      if (ended || stopRequested) throw new Error('StartupStopped')
+    }
   }
-  const waVersion = validatedWebVersion(versionResponse)
   selectedVersion = readableWebVersion(waVersion)
   milestone = 'wa_web_version_selected'
   report('wa_web_version_selected')
@@ -195,6 +240,33 @@ try {
   traceCounter = createSafePairingTrace(() => {
     if (!ended && !registrationSeen) report(currentPhase)
   })
+  // Restore verified credentials, wait the backoff (a network hint may end it
+  // early) and open a NEW socket. Setup failures keep retrying with the same
+  // capped backoff instead of ending the run.
+  async function recoverAfterClose(currentAuth, thisSocket, initialDelayMs) {
+    let waitMs = initialDelayMs
+    for (;;) {
+      try {
+        await credentialWrites
+        await currentAuth.saveCreds()
+        const restored = await useMultiFileAuthState(authFolder)
+        pairedCredentialsOnDisk = hasPairedIdentity(restored.state.creds)
+        if (!pairedCredentialsOnDisk) {
+          await finish('recovery_unavailable', { reason: 'no_paired_identity_on_disk' })
+          return
+        }
+        await waitBackoff(waitMs)
+        if (ended || stopRequested || socket !== thisSocket) return
+        await connectWithStore(restored, true)
+        return
+      } catch {
+        if (ended || stopRequested) return
+        consecutiveRecoveryFailures += 1
+        pushEvent('recovery_setup_failed')
+        waitMs = transientRecoveryDelayMs(428, true, consecutiveRecoveryFailures) ?? 60000
+      }
+    }
+  }
   async function connectWithStore(currentAuth, fromTransientRecovery = false) {
   const thisSocket = makeWASocket({
     version: waVersion,
@@ -265,6 +337,8 @@ try {
         if (fromTransientRecovery) automaticRecoverySuccessCount += 1
         pairedCredentialsOnDisk = hasPairedIdentity(currentAuth.state.creds)
         milestone = 'connected'
+        pushEvent('connected')
+        try { writeFileSync(autostartFile, '1', { mode: 0o600 }) } catch {}
         report('connected')
       } else if (update.connection === 'close') {
         const closeCode = Number(update.lastDisconnect?.error?.output?.statusCode ?? -1)
@@ -285,10 +359,13 @@ try {
         lastAndroidScreenAtDisconnect = lastPower.androidScreenInteractive
         lastAndroidWakeLockAtDisconnect = lastPower.androidWakeLockHeld
         lastAndroidSampleAgeAtDisconnectSeconds = lastPower.androidSampleAgeSeconds
+        let connectedFor = 0
         if (currentConnectionOpenedAt) {
-          lastConnectedSeconds = Math.max(0,Math.round((Date.now() - currentConnectionOpenedAt) / 1000))
+          connectedFor = Math.max(0,Math.round((Date.now() - currentConnectionOpenedAt) / 1000))
+          lastConnectedSeconds = connectedFor
           currentConnectionOpenedAt = 0
         }
+        pushEvent(`close_${closeCode}_after_${connectedFor}s`)
         // Only an allowlisted, non-sensitive detail about the transport's failure.
         if (closeCode === 401 && !qrSeen) milestone = 'rejected_before_qr'
         if (closeCode === 408 &&
@@ -320,38 +397,22 @@ try {
           }
           return
         }
+        // Failures are counted per streak; a connection that stayed up long
+        // enough starts a new streak. There is no terminal retry cap.
+        const streak = recoveryStreakAfterClose(consecutiveRecoveryFailures, connectedFor)
         const recoveryDelay = transientRecoveryDelayMs(
-          closeCode, hasPairedIdentity(currentAuth.state.creds), automaticReconnectCount
+          closeCode, hasPairedIdentity(currentAuth.state.creds), streak
         )
         if (recoveryDelay !== null && !ended && !stopRequested) {
           // Baileys does not auto-reconnect. Reuse verified app-private auth
-          // with a bounded, increasing delay; NEVER request a fresh QR here.
+          // with capped backoff; NEVER request a fresh QR here.
+          consecutiveRecoveryFailures = streak + 1
           automaticReconnectCount += 1
           milestone = `recovering_after_${closeCode}`
           report(milestone, {
             closeCode, reason: safeReason(closeCode), attempt: automaticReconnectCount
           })
-          try {
-            await credentialWrites
-            await currentAuth.saveCreds()
-            const restored = await useMultiFileAuthState(authFolder)
-            pairedCredentialsOnDisk = hasPairedIdentity(restored.state.creds)
-            if (!pairedCredentialsOnDisk) {
-              await finish('recovery_unavailable', { reason: 'no_paired_identity_on_disk' })
-              return
-            }
-            await new Promise(resolve => setTimeout(resolve, recoveryDelay))
-            if (ended || stopRequested || socket !== thisSocket) return
-            await connectWithStore(restored, true)
-          } catch {
-            await finish('recovery_failed', { closeCode, reason: 'recovery_setup_failed' })
-          }
-          return
-        }
-        if ((closeCode === 408 || closeCode === 428) &&
-            hasPairedIdentity(currentAuth.state.creds) &&
-            automaticReconnectCount >= MAX_TRANSIENT_RECOVERIES) {
-          await finish('recovery_exhausted', { closeCode, reason: safeReason(closeCode) })
+          await recoverAfterClose(currentAuth, thisSocket, recoveryDelay)
           return
         }
         await finish('disconnected', { closeCode, reason: safeReason(closeCode) })
@@ -363,7 +424,9 @@ try {
   }
   await connectWithStore(auth)
 } catch (error) {
-  if (milestone === 'checking_wa_web_version') {
+  if (ended || error?.message === 'StartupStopped') {
+    // finish() already wrote the final 'stopped' report and schedules the exit.
+  } else if (milestone === 'checking_wa_web_version') {
     milestone = 'wa_web_version_lookup_failed'
     report('failed', {reason: 'wa_web_version_lookup_failed'})
   } else {

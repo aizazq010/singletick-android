@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {normalizeStartConfig,needsRegistrationRestart,safeReason,applyCredentialUpdate,shouldRetryRegistration,hasPairedIdentity,transientRecoveryDelayMs,MAX_TRANSIENT_RECOVERIES} from '../link-policy.mjs'
+import {normalizeStartConfig,needsRegistrationRestart,safeReason,applyCredentialUpdate,shouldRetryRegistration,hasPairedIdentity,transientRecoveryDelayMs,recoveryStreakAfterClose,isTransientClose,RECOVERY_BACKOFF_MS,STABLE_CONNECTION_SECONDS} from '../link-policy.mjs'
 test('explicit mode and digits only',()=>{
   assert.deepEqual(normalizeStartConfig({mode:'resume'}),{mode:'resume'})
   assert.deepEqual(normalizeStartConfig({mode:'link',phone:'923001234567'}),{mode:'link',phone:'923001234567'})
@@ -44,13 +44,37 @@ test('only one post-515 reconnect with confirmed stored registration',()=>{
  }
 })
 
-test('408 and 428 recovery is bounded, only for an already paired identity',()=>{
- assert.equal(MAX_TRANSIENT_RECOVERIES,3)
- for (const code of [408,428]) {
-   assert.deepEqual([0,1,2,3].map(n=>transientRecoveryDelayMs(code,true,n)),[2000,5000,10000,null])
+test('transient recovery never terminates: backoff rises and is capped at 60 s',()=>{
+ for (const code of [408,428,503,-1]) {
+   assert.deepEqual([0,1,2,3,4,5,50,1000].map(n=>transientRecoveryDelayMs(code,true,n)),
+     [2000,5000,10000,30000,60000,60000,60000,60000])
  }
- for(const [code,paired,retries] of [[408,false,0],[428,false,0],[401,true,0],[515,true,0],[500,true,0],[428,true,-1],[428,true,10]]) {
-   assert.equal(transientRecoveryDelayMs(code,paired,retries),null)
- }
+ assert.equal(RECOVERY_BACKOFF_MS.at(-1),60000)
 })
-
+test('recovery is refused for unpaired, logged-out, replaced, bad-session and invalid input',()=>{
+ for(const [code,paired,failures] of [[408,false,0],[428,false,0],[401,true,0],[403,true,0],[411,true,0],[440,true,0],[500,true,0],[515,true,0],[428,true,-1],[428,true,1.5],[428,'yes',0]]) {
+   assert.equal(transientRecoveryDelayMs(code,paired,failures),null,String([code,paired,failures]))
+ }
+ assert.equal(isTransientClose(401),false)
+ assert.equal(isTransientClose(440),false)
+})
+test('a stable connection resets the failure streak; short ones do not',()=>{
+ assert.equal(STABLE_CONNECTION_SECONDS,300)
+ assert.equal(recoveryStreakAfterClose(4,300),0)
+ assert.equal(recoveryStreakAfterClose(4,1944),0)
+ assert.equal(recoveryStreakAfterClose(4,299),4)
+ assert.equal(recoveryStreakAfterClose(4,0),4)
+ assert.equal(recoveryStreakAfterClose(-3,0),0)
+ assert.equal(recoveryStreakAfterClose(2,NaN),2)
+})
+test('simulated flapping network: 100 consecutive short closes never become terminal',()=>{
+ let streak=0, last=0
+ for(let i=0;i<100;i++){
+   const before=recoveryStreakAfterClose(streak,5)
+   const delay=transientRecoveryDelayMs(428,true,before)
+   assert.notEqual(delay,null)
+   assert.ok(delay>=last||delay===60000)
+   last=delay; streak=before+1
+ }
+ assert.equal(last,60000)
+})

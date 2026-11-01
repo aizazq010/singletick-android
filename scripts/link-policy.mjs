@@ -39,14 +39,28 @@ export function hasPairedIdentity(creds) {
     Array.isArray(creds.signalIdentities) && creds.signalIdentities.length > 0)
 }
 
-// 408 (keepalive/connection timeout) and 428 (socket closed) can both be
-// transient after a previously paired device has saved credentials. Never
-// retry 401 (logged out), 515 (registration restart), or an unknown close.
-export const MAX_TRANSIENT_RECOVERIES = 3
-export function transientRecoveryDelayMs(closeCode, pairedIdentitySaved, retriesAlreadyMade) {
-  if ((closeCode !== 408 && closeCode !== 428) || pairedIdentitySaved !== true ||
-      !Number.isInteger(retriesAlreadyMade) || retriesAlreadyMade < 0 ||
-      retriesAlreadyMade >= MAX_TRANSIENT_RECOVERIES) return null
-  return [2000, 5000, 10000][retriesAlreadyMade]
+// V8.21: transient closes never end the run for a paired identity. A lifetime
+// cap (V8.20: 3) turned ordinary mobile-network blips into a terminal failure.
+// Instead retries are rate-limited by increasing backoff (capped at 60 s) and the
+// streak resets once a connection has stayed open long enough to be "stable".
+// Never retried: 401 logged out, 403 forbidden, 411 multidevice mismatch,
+// 440 connection replaced, 500 bad session, 515 (handled by its own path).
+// -1 = close without a status (e.g. local socket end), treated as transient.
+export const RECOVERY_BACKOFF_MS = Object.freeze([2000, 5000, 10000, 30000, 60000])
+export const STABLE_CONNECTION_SECONDS = 300
+const TRANSIENT_CLOSE_CODES = new Set([408, 428, 503, -1])
+export function isTransientClose(closeCode) {
+  return TRANSIENT_CLOSE_CODES.has(closeCode)
 }
-
+// How many consecutive failures count against this close. A connection that
+// stayed open for STABLE_CONNECTION_SECONDS starts a fresh streak.
+export function recoveryStreakAfterClose(consecutiveFailures, connectedSeconds) {
+  if (!Number.isInteger(consecutiveFailures) || consecutiveFailures < 0) return 0
+  if (Number.isFinite(connectedSeconds) && connectedSeconds >= STABLE_CONNECTION_SECONDS) return 0
+  return consecutiveFailures
+}
+export function transientRecoveryDelayMs(closeCode, pairedIdentitySaved, consecutiveFailures) {
+  if (!isTransientClose(closeCode) || pairedIdentitySaved !== true ||
+      !Number.isInteger(consecutiveFailures) || consecutiveFailures < 0) return null
+  return RECOVERY_BACKOFF_MS[Math.min(consecutiveFailures, RECOVERY_BACKOFF_MS.length - 1)]
+}

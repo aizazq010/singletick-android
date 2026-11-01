@@ -111,7 +111,7 @@ public final class MainActivity extends Activity {
         if(!report.isFile()) { dialog("No QR URL yet","Start the QR test and check again."); return; }
         try {
             byte[] data=java.nio.file.Files.readAllBytes(report.toPath());
-            if(data.length>4096) throw new java.io.IOException("UnexpectedReportSize");
+            if(data.length>16384) throw new java.io.IOException("UnexpectedReportSize");
             JSONObject status=new JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8));
             String url=status.optString("pcQrUrl","");
             if(!url.startsWith("http://")) {
@@ -133,7 +133,7 @@ public final class MainActivity extends Activity {
         }
         try {
             byte[] data=java.nio.file.Files.readAllBytes(report.toPath());
-            if(data.length>4096)throw new java.io.IOException("UnexpectedReportSize");
+            if(data.length>16384)throw new java.io.IOException("UnexpectedReportSize");
             JSONObject status=new JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8));
             String phase=status.optString("phase","unknown");
             String code=status.optString("pairingCode","");
@@ -155,11 +155,13 @@ public final class MainActivity extends Activity {
             if(status.has("pairingRequested")) explanation+="\nPairing requested: "+status.optBoolean("pairingRequested",false);
             if("reconnecting_after_515".equals(phase))
                 explanation+="\nPairing succeeded; reconnecting with saved credentials. No new QR scan is needed.";
-            if("recovering_after_408".equals(phase) || "recovering_after_428".equals(phase))
-                explanation+="\nThe connection closed. SingleTick is attempting a bounded recovery using saved credentials; do not scan a new QR.";
+            if(phase.startsWith("recovering_after_"))
+                explanation+="\nThe connection closed. SingleTick is reconnecting with saved credentials (capped backoff, no retry limit); do not scan a new QR.";
+            if("waiting_for_network".equals(phase))
+                explanation+="\nNo network or WhatsApp version lookup failed. It will keep retrying and reconnect when the network returns.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.20 — WhatsApp status",explanation);
+            dialog("SingleTick V8.21 — WhatsApp status",explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -172,12 +174,13 @@ public final class MainActivity extends Activity {
         }
         try {
             byte[] data = java.nio.file.Files.readAllBytes(report.toPath());
-            if (data.length > 4096) throw new java.io.IOException("UnexpectedReportSize");
+            if (data.length > 16384) throw new java.io.IOException("UnexpectedReportSize");
             JSONObject status = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
             String[] safeKeys = {"phase", "updatedAt", "closeCode", "reason", "elapsedSeconds", "pairingMode",
                 "milestone", "qrSeen", "pairingRequested", "sessionRegistered", "sessionConnected",
                 "everConnected", "connectionOpenCount", "lastConnectedSeconds",
-                "automaticReconnectCount", "automaticRecoverySuccessCount", "lastDisconnectStatus",
+                "automaticReconnectCount", "automaticRecoverySuccessCount", "consecutiveRecoveryFailures", "lastDisconnectStatus",
+                "recentEvents", "suspendGapCount", "maxSuspendGapSeconds", "totalSuspendSeconds", "androidDeepSleepSeconds",
                 "lastTimeoutSource", "lastInboundAgeAtDisconnectSeconds", "lastPingSentAgeAtDisconnectSeconds",
                 "lastAndroidScreenAtDisconnect", "lastAndroidWakeLockAtDisconnect",
                 "lastAndroidSampleAgeAtDisconnectSeconds",
@@ -192,7 +195,7 @@ public final class MainActivity extends Activity {
                 "traceReceivedIqResultCount", "traceLastInboundAgeSeconds", "traceLastPingSentAgeSeconds",
                 "companionRegRefreshSeen", "pairSuccessSeen",
                 "pairDeviceSeen", "traceErrorIqFrames", "qrPageViews", "qrRenderCount", "lastQrAgeSeconds"};
-            StringBuilder output = new StringBuilder("V8.20 safe Android CPU / 408 / 428 diagnostics\n");
+            StringBuilder output = new StringBuilder("V8.21 safe connection diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
@@ -219,6 +222,28 @@ public final class MainActivity extends Activity {
             dialog("Unable to resume", error.getClass().getSimpleName());
         }
     }
+    private void requestBatteryExemption() {
+        android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+        if(pm!=null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
+            dialog("Already allowed","SingleTick is exempt from Android battery optimization. If the link still drops, also allow auto-start / background activity for SingleTick in your phone's own battery or app-launch settings.");
+            return;
+        }
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                android.net.Uri.parse("package:"+getPackageName())));
+        } catch(RuntimeException error) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch(RuntimeException second) {
+                dialog("Cannot open battery settings",second.getClass().getSimpleName());
+            }
+        }
+    }
+    private void showLifecycleLog() {
+        dialog("Lifecycle log (last 40 events)",
+            LifecycleLog.tail(new java.io.File(getFilesDir(),"wa-pilot"),40) +
+            "\nup = awake ms, rt = ms incl. deep sleep. rt advancing faster than up means the CPU slept. Contains no chats, numbers or keys.");
+    }
     private void stopWhatsAppLink() {
         try {
             startService(new Intent(this,WhatsAppLinkService.class).setAction(WhatsAppLinkService.STOP));
@@ -240,7 +265,7 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.20 · Bounded 408/428 recovery test", 14, MUTE, false));
+        root.addView(text("V8.21 · Persistent link", 14, MUTE, false));
         root.addView(gap(20));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
@@ -341,7 +366,7 @@ public final class MainActivity extends Activity {
 
         root.addView(gap(12));
         root.addView(card("WHATSAPP LINKING · SAFE EVENT DIAGNOSTIC",
-            "Diagnose saved-session recovery after transient 408/428 disconnects with at most 3 bounded retries. No chats or HOLD yet."));
+            "Keeps a paired session connected: transient 408/428/503 closes retry forever with capped backoff, using saved credentials. No chats or HOLD yet."));
         Button startPair = new Button(this);
         startPair.setAllCaps(false);
         startPair.setText("Start QR pairing (PC display)");
@@ -367,6 +392,16 @@ public final class MainActivity extends Activity {
         resumePair.setText("Resume saved session");
         resumePair.setOnClickListener(v -> resumeSavedSession());
         root.addView(resumePair);
+        Button battery = new Button(this);
+        battery.setAllCaps(false);
+        battery.setText("Allow background running (battery)");
+        battery.setOnClickListener(v -> requestBatteryExemption());
+        root.addView(battery);
+        Button lifecycle = new Button(this);
+        lifecycle.setAllCaps(false);
+        lifecycle.setText("Show lifecycle log");
+        lifecycle.setOnClickListener(v -> showLifecycleLog());
+        root.addView(lifecycle);
         Button stopPair = new Button(this);
         stopPair.setAllCaps(false);
         stopPair.setText("Stop WhatsApp pairing service");

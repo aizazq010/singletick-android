@@ -5,11 +5,11 @@ android {
     compileSdk 35
     ndkVersion '27.2.12479018'
     defaultConfig {
-        applicationId 'com.singletick.v8.qrdiag820'
+        applicationId 'com.singletick.v8.link821'
         minSdk 26
         targetSdk 35
-        versionCode 22
-        versionName '0.8.20-transient-recovery-pilot'
+        versionCode 23
+        versionName '0.8.21-persistent-link'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

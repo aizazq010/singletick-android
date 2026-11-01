@@ -1,8 +1,8 @@
-name: SingleTick V8.20 Android 408/428 recovery pilot APK
+name: SingleTick V8.21 Android persistent link APK
 on:
   push:
     branches:
-      - feature/v8-20-transient-recovery
+      - feature/v8-21-persistent-link
   workflow_dispatch:
 permissions:
   contents: read
@@ -67,11 +67,12 @@ jobs:
           (cd engine-legacy-preflight && npm install --ignore-scripts --omit=dev --no-audit --no-fund)
           cp scripts/engine-compat-check.mjs engine-legacy-preflight/engine-compat-check.mjs
           (cd engine-legacy-preflight && node engine-compat-check.mjs 6.7.23)
-      - name: Test V8.20 QR display, safety, 408/428 diagnostics and link policy
+      - name: Test V8.21 persistent recovery, QR display, safety and link policy
         run: |
           node --test scripts/tests/link-policy.test.mjs
           node --check scripts/tests/credential-persistence.test.mjs
           node --check scripts/whatsapp-link-pilot.mjs
+          node --test scripts/tests/pilot-recovery.test.mjs
           node --check scripts/safe-pairing-trace.mjs
           node --check scripts/runtime-health.mjs
           node --check scripts/engine-compat-check.mjs
@@ -92,16 +93,16 @@ jobs:
           node --input-type=module -e "import fs from 'node:fs'; const p=JSON.parse(fs.readFileSync('node_modules/@whiskeysockets/baileys/package.json','utf8')); if(p.version!=='7.0.0-rc14') { console.error('Unexpected engine version'); process.exit(1) } console.log('Official candidate engine 7.0.0-rc14 confirmed')"
       - name: Package offline dependency ZIP asset
         run: python3 scripts/package_baileys_probe.py
-      - name: Compile V8.20 Android APK
+      - name: Compile V8.21 Android APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
-      - name: Verify V8.20 408/428 recovery pilot APK contents
+      - name: Verify V8.21 persistent link APK contents
         shell: bash
         run: |
           set -euo pipefail
           APK="$(find app/build/outputs/apk/debug -name '*.apk' -type f -print -quit)"
           test -n "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee /tmp/v87-apk-badging.txt
-          grep -Fq "package: name='com.singletick.v8.qrdiag820'" /tmp/v87-apk-badging.txt
+          grep -Fq "package: name='com.singletick.v8.link821'" /tmp/v87-apk-badging.txt
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libnode.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libc++_shared.so'
           unzip -Z1 "$APK" | grep -Fxq 'lib/arm64-v8a/libsingletick_runtime.so'
@@ -118,10 +119,10 @@ jobs:
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'node_modules/qrcode/package.json'
           unzip -Z1 /tmp/baileys-preflight.zip | grep -Fxq 'wa-web-version.mjs'
           echo "Verified APK: package ID, 3 ARM64 native libs, offline Baileys dependency bundle"
-      - name: Upload V8.20 408/428 recovery pilot APK
+      - name: Upload V8.21 persistent link APK
         uses: actions/upload-artifact@v4
         with:
-          name: SingleTick-V8-20-Transient-Recovery-APK
+          name: SingleTick-V8-21-Persistent-Link-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
