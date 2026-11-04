@@ -37,6 +37,7 @@ export default function makeWASocket() {
   const handlers = {}
   const ev = { on: (name, fn) => { handlers[name] = fn } }
   const emit = update => handlers['connection.update']?.(update)
+  if (process.env.FAKE_NEVER_OPEN) return { ev, end() {}, requestPairingCode: async () => 'ABCD-EFGH' }
   setTimeout(() => emit({ connection: 'open' }), 20)
   if (created <= closesBeforeStable) {
     setTimeout(() => emit({ connection: 'close',
@@ -115,6 +116,22 @@ test('401 logged-out is terminal: no retry, no QR, autostart not left behind', a
     assert.equal(report.closeCode, 401)
     assert.equal(socketCount(root), 1)
     assert.equal(existsSync(join(root, 'autostart')), false, 'revoked session must not auto-restart')
+  } finally {
+    child.kill('SIGKILL')
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the report keeps refreshing while NOT connected, so a dead engine is distinguishable', async () => {
+  const root = makeWorkdir()
+  const { child } = runPilot(root, { FAKE_NEVER_OPEN: '1' })
+  try {
+    assert.ok(await until(() => readReport(root) !== null, 10000), 'first report')
+    const first = readReport(root)
+    assert.notEqual(first.phase, 'connected')
+    // The heartbeat rewrites the report every 15 s in every state.
+    const refreshed = await until(() => readReport(root)?.updatedAt !== first.updatedAt, 25000)
+    assert.ok(refreshed, 'updatedAt must advance while connecting/disconnected')
   } finally {
     child.kill('SIGKILL')
     rmSync(root, { recursive: true, force: true })

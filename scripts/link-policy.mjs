@@ -59,6 +59,18 @@ export function recoveryStreakAfterClose(consecutiveFailures, connectedSeconds) 
   if (Number.isFinite(connectedSeconds) && connectedSeconds >= STABLE_CONNECTION_SECONDS) return 0
   return consecutiveFailures
 }
+// Android's network-available hint can arrive before DNS/routing is usable, so
+// the first attempt after it may fail instantly (V8.21 evidence: 06:16:51 failed,
+// next attempt waited the full 60 s). For 2 minutes after a hint, cap the wait.
+export const NETWORK_HINT_WINDOW_MS = 120000
+export const NETWORK_HINT_RETRY_MS = 5000
+export function delayAfterNetworkHint(delayMs, msSinceHint) {
+  if (!Number.isFinite(delayMs) || delayMs < 0) return RECOVERY_BACKOFF_MS[0]
+  if (Number.isFinite(msSinceHint) && msSinceHint >= 0 && msSinceHint < NETWORK_HINT_WINDOW_MS) {
+    return Math.min(delayMs, NETWORK_HINT_RETRY_MS)
+  }
+  return delayMs
+}
 export function transientRecoveryDelayMs(closeCode, pairedIdentitySaved, consecutiveFailures) {
   if (!isTransientClose(closeCode) || pairedIdentitySaved !== true ||
       !Number.isInteger(consecutiveFailures) || consecutiveFailures < 0) return null

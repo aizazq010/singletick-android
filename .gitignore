@@ -6,6 +6,9 @@ local.properties
 *.aab
 *.jks
 *.keystore
+# Deliberate exception: the fixed, publicly-known-password DEBUG key that makes every
+# experimental build update in place. Never use it for anything but sideloaded tests.
+!app/singletick-debug.keystore
 *.p12
 *.pem
 *.env

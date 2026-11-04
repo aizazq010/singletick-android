@@ -27,6 +27,20 @@ public final class MainActivity extends Activity {
     private static final int WHITE = Color.rgb(237, 241, 245);
     private static final int MUTE = Color.rgb(166, 179, 189);
     private static final int GREEN = Color.rgb(71, 211, 141);
+    private static final int RED = Color.rgb(255, 107, 107);
+    // The engine rewrites its report every 15 s in every state; older than this = not running.
+    private static final long STALE_SECONDS = 90;
+    private static final long AUTO_RESUME_MIN_GAP_MS = 60000;
+    private TextView statusLine;
+    private long lastAutoResumeAtMs = 0;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable statusTick = new Runnable() {
+        @Override public void run() {
+            refreshStatusLine();
+            maybeAutoResume();
+            ui.postDelayed(this, 5000);
+        }
+    };
 
     private int dp(float amount) {
         return (int) (amount * getResources().getDisplayMetrics().density + 0.5f);
@@ -56,6 +70,82 @@ public final class MainActivity extends Activity {
         wrapper.addView(text(title, 16, WHITE, true));
         wrapper.addView(text(description, 13, MUTE, false));
         return wrapper;
+    }
+    private java.io.File dataDir() { return new java.io.File(getFilesDir(), "wa-pilot"); }
+    /** Seconds since the engine last wrote its report, or -1 if there is no report. */
+    private long reportAgeSeconds() {
+        java.io.File report = new java.io.File(dataDir(), "connection-report.json");
+        if (!report.isFile()) return -1;
+        return Math.max(0, (System.currentTimeMillis() - report.lastModified()) / 1000);
+    }
+    private boolean autostartPending() { return new java.io.File(dataDir(), "autostart").isFile(); }
+    private String phaseOrEmpty() {
+        try {
+            java.io.File report = new java.io.File(dataDir(), "connection-report.json");
+            if (!report.isFile() || report.length() > 16384) return "";
+            byte[] data = java.nio.file.Files.readAllBytes(report.toPath());
+            return new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8)).optString("phase", "");
+        } catch (Exception error) {
+            return "";
+        }
+    }
+    private static String formatAge(long seconds) {
+        if (seconds >= 86400) return (seconds / 86400) + " d " + ((seconds % 86400) / 3600) + " h";
+        if (seconds >= 3600) return (seconds / 3600) + " h " + ((seconds % 3600) / 60) + " min";
+        if (seconds >= 60) return (seconds / 60) + " min";
+        return seconds + " s";
+    }
+    /** Prefix for report dialogs: a stale report must never be read as current. */
+    private String stalenessBanner() {
+        long age = reportAgeSeconds();
+        if (age <= STALE_SECONDS) return "";
+        return "WARNING: ENGINE NOT RUNNING. This report is " + formatAge(age) +
+            " old; the values below are the last ones written before it stopped, NOT current.\n\n";
+    }
+    private void refreshStatusLine() {
+        if (statusLine == null) return;
+        long age = reportAgeSeconds();
+        if (age < 0) {
+            statusLine.setTextColor(MUTE);
+            statusLine.setText("Link: no report yet");
+        } else if (age <= STALE_SECONDS) {
+            statusLine.setTextColor(GREEN);
+            statusLine.setText("Link: running · " + phaseOrEmpty() + " · report " + age + " s ago");
+        } else if (autostartPending()) {
+            statusLine.setTextColor(RED);
+            statusLine.setText("Link: NOT RUNNING (last report " + formatAge(age) + " ago) · resuming");
+        } else {
+            statusLine.setTextColor(MUTE);
+            statusLine.setText("Link: stopped (last report " + formatAge(age) + " ago)");
+        }
+    }
+    /**
+     * If the link was active (autostart flag present) but the engine is dead, for
+     * example after the phone cleared recent apps, resume it now. This runs only
+     * while the app is visible, which Android allows for starting a foreground service.
+     */
+    private void maybeAutoResume() {
+        if (!autostartPending()) return;
+        long age = reportAgeSeconds();
+        if (age >= 0 && age <= STALE_SECONDS) return;
+        long now = System.currentTimeMillis();
+        if (now - lastAutoResumeAtMs < AUTO_RESUME_MIN_GAP_MS) return;
+        lastAutoResumeAtMs = now;
+        LifecycleLog.add(dataDir(), "activity_autoresume");
+        try {
+            startForegroundService(new Intent(this, WhatsAppLinkService.class).setAction(WhatsAppLinkService.RESUME));
+        } catch (RuntimeException error) {
+            LifecycleLog.add(dataDir(), "activity_autoresume_failed");
+        }
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        ui.removeCallbacks(statusTick);
+        ui.post(statusTick);
+    }
+    @Override protected void onPause() {
+        ui.removeCallbacks(statusTick);
+        super.onPause();
     }
     private void dialog(String title, String message) {
         new AlertDialog.Builder(this).setTitle(title).setMessage(message)
@@ -161,7 +251,7 @@ public final class MainActivity extends Activity {
                 explanation+="\nNo network or WhatsApp version lookup failed. It will keep retrying and reconnect when the network returns.";
             if("connected".equals(phase))
                 explanation+="\nConnected to WhatsApp experimentally. Messaging, HOLD and background stability remain unverified.";
-            dialog("SingleTick V8.21 — WhatsApp status",explanation);
+            dialog("SingleTick V8.22 — WhatsApp status",stalenessBanner()+explanation);
         } catch(Exception error) {
             dialog("Cannot read WhatsApp status",error.getClass().getSimpleName());
         }
@@ -195,7 +285,7 @@ public final class MainActivity extends Activity {
                 "traceReceivedIqResultCount", "traceLastInboundAgeSeconds", "traceLastPingSentAgeSeconds",
                 "companionRegRefreshSeen", "pairSuccessSeen",
                 "pairDeviceSeen", "traceErrorIqFrames", "qrPageViews", "qrRenderCount", "lastQrAgeSeconds"};
-            StringBuilder output = new StringBuilder("V8.21 safe connection diagnostics\n");
+            StringBuilder output = new StringBuilder(stalenessBanner() + "V8.22 safe connection diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
@@ -240,9 +330,9 @@ public final class MainActivity extends Activity {
         }
     }
     private void showLifecycleLog() {
-        dialog("Lifecycle log (last 40 events)",
-            LifecycleLog.tail(new java.io.File(getFilesDir(),"wa-pilot"),40) +
-            "\nup = awake ms, rt = ms incl. deep sleep. rt advancing faster than up means the CPU slept. Contains no chats, numbers or keys.");
+        dialog("Lifecycle log",
+            LifecycleLog.report(dataDir(),30) +
+            "\nContains only event names and times: no chats, numbers or keys.");
     }
     private void stopWhatsAppLink() {
         try {
@@ -265,8 +355,10 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.21 · Persistent link", 14, MUTE, false));
-        root.addView(gap(20));
+        root.addView(text("V8.22 · Self-healing link", 14, MUTE, false));
+        statusLine = text("Link: checking…", 14, MUTE, true);
+        root.addView(statusLine);
+        root.addView(gap(14));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
         root.addView(card("WhatsApp link pilot · EXPERIMENTAL", "Baileys pairing can be started only by you. This build does not yet show chats, send messages or implement selective HOLD."));

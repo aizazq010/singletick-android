@@ -1,4 +1,5 @@
-// SingleTick V8.21 — persistent link: transient closes retry forever with capped
+// SingleTick V8.22 — self-healing link (adds heartbeat reports in every state and
+// hint-aware fast retry). V8.21 — persistent link: transient closes retry forever with capped
 // backoff (never a terminal lifetime cap), startup waits for the network, and
 // CPU-suspend gaps are measured with a wall-vs-monotonic clock comparison.
 // Start only when a user taps Start pairing in the Android app.
@@ -9,7 +10,7 @@ import makeWASocket, {
 import pino from 'pino'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, transientRecoveryDelayMs, recoveryStreakAfterClose, RECOVERY_BACKOFF_MS, safeReason } from './link-policy.mjs'
+import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, transientRecoveryDelayMs, recoveryStreakAfterClose, RECOVERY_BACKOFF_MS, delayAfterNetworkHint, safeReason } from './link-policy.mjs'
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
 import { createSafePairingTrace } from './safe-pairing-trace.mjs'
@@ -48,7 +49,7 @@ function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 8, version: '8.21', phase, updatedAt: new Date().toISOString(),
+    schema: 8, version: '8.22', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
     sessionConnected, everConnected, connectionOpenCount, lastConnectedSeconds,
@@ -110,6 +111,7 @@ let lastAndroidWakeLockAtDisconnect = 'unknown'
 let lastAndroidSampleAgeAtDisconnectSeconds = -1
 let consecutiveRecoveryFailures = 0
 let wakeBackoff = null
+let lastNetworkHintAt = 0
 // Bounded, privacy-safe ring of recent lifecycle events: "<elapsed s>:<name>".
 const recentEvents = []
 function pushEvent(name) {
@@ -132,7 +134,9 @@ const heartbeatTimer = setInterval(() => {
   if (ended || stopRequested) return
   const suspendMs = runtimeHealth.tick()
   if (suspendMs > 0) pushEvent(`suspend_gap_${Math.round(suspendMs / 1000)}s`)
-  if (sessionConnected && Date.now() - lastReportAt >= 15000) {
+  // Heartbeat report in EVERY state (V8.21 only did it while connected), so the
+  // Android UI can tell a live engine from a dead one by the report's age.
+  if (Date.now() - lastReportAt >= 15000) {
     try { report(currentPhase) } catch {}
   }
 }, 1000)
@@ -160,6 +164,7 @@ async function finish(phase = 'stopped', fields = {}) {
 const shutdownPoll = setInterval(() => {
   if (existsSync(networkHintFile)) {
     try { unlinkSync(networkHintFile) } catch {}
+    lastNetworkHintAt = Date.now()
     if (wakeBackoff) { pushEvent('network_hint_wake'); wakeBackoff() }
   }
   if (existsSync(stopFile) && !stopRequested) {
@@ -255,7 +260,7 @@ try {
           await finish('recovery_unavailable', { reason: 'no_paired_identity_on_disk' })
           return
         }
-        await waitBackoff(waitMs)
+        await waitBackoff(delayAfterNetworkHint(waitMs, Date.now() - lastNetworkHintAt))
         if (ended || stopRequested || socket !== thisSocket) return
         await connectWithStore(restored, true)
         return

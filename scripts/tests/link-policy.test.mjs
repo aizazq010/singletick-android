@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {normalizeStartConfig,needsRegistrationRestart,safeReason,applyCredentialUpdate,shouldRetryRegistration,hasPairedIdentity,transientRecoveryDelayMs,recoveryStreakAfterClose,isTransientClose,RECOVERY_BACKOFF_MS,STABLE_CONNECTION_SECONDS} from '../link-policy.mjs'
+import {normalizeStartConfig,needsRegistrationRestart,safeReason,applyCredentialUpdate,shouldRetryRegistration,hasPairedIdentity,transientRecoveryDelayMs,recoveryStreakAfterClose,isTransientClose,RECOVERY_BACKOFF_MS,STABLE_CONNECTION_SECONDS,delayAfterNetworkHint,NETWORK_HINT_WINDOW_MS,NETWORK_HINT_RETRY_MS} from '../link-policy.mjs'
 test('explicit mode and digits only',()=>{
   assert.deepEqual(normalizeStartConfig({mode:'resume'}),{mode:'resume'})
   assert.deepEqual(normalizeStartConfig({mode:'link',phone:'923001234567'}),{mode:'link',phone:'923001234567'})
@@ -77,4 +77,15 @@ test('simulated flapping network: 100 consecutive short closes never become term
    last=delay; streak=before+1
  }
  assert.equal(last,60000)
+})
+
+test('after a network-available hint the retry wait is capped for 2 minutes only',()=>{
+ assert.equal(NETWORK_HINT_RETRY_MS,5000)
+ assert.equal(delayAfterNetworkHint(60000,0),5000)
+ assert.equal(delayAfterNetworkHint(60000,NETWORK_HINT_WINDOW_MS-1),5000)
+ assert.equal(delayAfterNetworkHint(60000,NETWORK_HINT_WINDOW_MS),60000)
+ assert.equal(delayAfterNetworkHint(60000,Number.MAX_SAFE_INTEGER),60000)
+ assert.equal(delayAfterNetworkHint(2000,0),2000)       // never lengthens a short wait
+ assert.equal(delayAfterNetworkHint(60000,-5),60000)    // clock went backwards: no shortcut
+ assert.equal(delayAfterNetworkHint(NaN,0),2000)        // invalid input falls back safely
 })

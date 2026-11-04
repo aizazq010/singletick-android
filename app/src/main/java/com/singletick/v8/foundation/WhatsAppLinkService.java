@@ -28,7 +28,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * Experimental Android-managed Baileys link (V8.21 persistent-link).
+ * Experimental Android-managed Baileys link (V8.22 self-healing; V8.21 persistent link).
  *
  * Lifetime model:
  *  - Runs as a foreground service in its own process, START_STICKY.
@@ -75,7 +75,7 @@ public final class WhatsAppLinkService extends Service {
             if (!dir.isDirectory() && !dir.mkdirs()) return;
             String p = phase.replaceAll("[^A-Za-z0-9_]", "_");
             String s = reason.replaceAll("[^A-Za-z0-9_]", "_");
-            String json = "{\"schema\":1,\"version\":\"8.21\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
+            String json = "{\"schema\":1,\"version\":\"8.22\",\"phase\":\""+p+"\",\"reason\":\""+s+"\"}\n";
             try (FileOutputStream out = new FileOutputStream(new File(dir, "connection-report.json"),false)) {
                 out.write(json.getBytes(StandardCharsets.UTF_8));
             }
@@ -126,6 +126,25 @@ public final class WhatsAppLinkService extends Service {
             stream.write(out.toString().getBytes(StandardCharsets.UTF_8));
         } catch (Exception ignored) { }
         return true;
+    }
+
+    private Notification buildNote() {
+        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(
+            new NotificationChannel(CHANNEL,"SingleTick experimental linked device",NotificationManager.IMPORTANCE_LOW));
+        PendingIntent open = PendingIntent.getActivity(this,0,
+            new Intent(this, MainActivity.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent stop = PendingIntent.getService(this,1,
+            new Intent(this,WhatsAppLinkService.class).setAction(STOP),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Builder(this,CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("SingleTick V8.22 · linked")
+            .setContentText("Keeping the link alive. Tap Stop to end it.")
+            .setOngoing(true)
+            .setContentIntent(open)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Stop",stop)
+            .build();
     }
 
     private void startKeepAlive() {
@@ -293,7 +312,18 @@ public final class WhatsAppLinkService extends Service {
         }
         boolean resume = RESUME.equals(action);
         boolean start = START.equals(action);
-        if ((!start && !resume) || attempted) return attempted ? START_STICKY : START_NOT_STICKY;
+        if (attempted && (start || resume)) {
+            // Already running. startForegroundService() obliges a startForeground() call
+            // for EVERY such request, so re-assert the foreground state instead of returning.
+            try {
+                if (Build.VERSION.SDK_INT >= 34)
+                    startForeground(ID, buildNote(), ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
+                else startForeground(ID, buildNote());
+            } catch (RuntimeException ignored) { }
+            log("duplicate_start_ignored");
+            return START_STICKY;
+        }
+        if (!start && !resume) return attempted ? START_STICKY : START_NOT_STICKY;
         boolean qrMode = start && intent != null && "qr".equals(intent.getStringExtra(MODE));
         String phone = (resume || qrMode || intent == null) ? null : intent.getStringExtra(PHONE);
         if (!resume && !qrMode && (phone == null || !phone.matches("[1-9][0-9]{7,14}"))) {
@@ -303,22 +333,7 @@ public final class WhatsAppLinkService extends Service {
         attempted = true;
         log(resume ? "start_resume" : (qrMode ? "start_qr" : "start_link"));
         if (resume) touch(autostartFile());
-        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(
-            new NotificationChannel(CHANNEL,"SingleTick experimental linked device",NotificationManager.IMPORTANCE_LOW));
-        PendingIntent open = PendingIntent.getActivity(this,0,
-            new Intent(this, MainActivity.class),
-            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        PendingIntent stop = PendingIntent.getService(this,1,
-            new Intent(this,WhatsAppLinkService.class).setAction(STOP),
-            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification note = new Notification.Builder(this,CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("SingleTick V8.21 · linked")
-            .setContentText("Keeping the link alive. Tap Stop to end it.")
-            .setOngoing(true)
-            .setContentIntent(open)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Stop",stop)
-            .build();
+        Notification note = buildNote();
         try {
             if(Build.VERSION.SDK_INT>=34)
                 startForeground(ID,note,ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
