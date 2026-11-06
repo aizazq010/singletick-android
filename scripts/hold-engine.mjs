@@ -34,7 +34,8 @@ export function createHoldStore(file) {
         clean.chats[jid] = {
           mode: chat.mode === 'hold' ? 'hold' : chat.mode === 'normal' ? 'normal' : null,
           pending: Array.isArray(chat.pending)
-            ? chat.pending.filter(p => p && typeof p.id === 'string' && Number.isFinite(p.t)).slice(-MAX_PENDING_PER_CHAT)
+            ? chat.pending.filter(p => p && typeof p.id === 'string' && Number.isFinite(p.t))
+              .map(p => ({ id: p.id, t: p.t, p: typeof p.p === 'string' ? p.p.slice(0, 128) : undefined })).slice(-MAX_PENDING_PER_CHAT)
             : []
         }
       }
@@ -80,11 +81,11 @@ export function createHoldStore(file) {
     modeOf: effectiveMode,
     shouldHold(jid) { return state.masterOn && isJid(jid) && effectiveMode(jid) === 'hold' },
     // Returns true when the receipt must be withheld (and records it, deduped).
-    holdMessage(jid, id, atMs = Date.now()) {
+    holdMessage(jid, id, atMs = Date.now(), participant = undefined) {
       if (!this.shouldHold(jid) || typeof id !== 'string' || !id) return false
       const c = chat(jid)
       if (!c.pending.some(p => p.id === id)) {
-        c.pending.push({ id, t: atMs })
+        c.pending.push({ id, t: atMs, p: typeof participant === 'string' ? participant : undefined })
         if (c.pending.length > MAX_PENDING_PER_CHAT) c.pending.shift()
         save()
       }
@@ -95,14 +96,18 @@ export function createHoldStore(file) {
       return Object.entries(state.chats).filter(([, c]) => c.pending.length)
         .map(([jid, c]) => ({ jid, count: c.pending.length }))
     },
-    // send(jid, ids) must resolve when the receipt was sent. On throw, the ids
+    pendingEntries(jid) { return (state.chats[jid]?.pending ?? []).map(p => ({ id: p.id, p: p.p })) },
+    // send(jid, ids, participant) must resolve when the receipt was sent. Ids are
+    // grouped by participant (groups need the sender in the receipt). On throw, the ids
     // stay pending (never lose a withheld receipt silently) and release stops.
     async release(jid, send, batch = RELEASE_BATCH) {
       const c = state.chats[jid]
       let sent = 0
       while (c && c.pending.length) {
-        const slice = c.pending.slice(0, batch)
-        try { await send(jid, slice.map(p => p.id)) }
+        const first = c.pending[0].p
+        const slice = []
+        for (const p of c.pending) { if (p.p === first && slice.length < batch) slice.push(p); else if (p.p !== first) break }
+        try { await send(jid, slice.map(p => p.id), first) }
         catch { return { sent, remaining: c.pending.length, ok: false } }
         c.pending.splice(0, slice.length)
         sent += slice.length

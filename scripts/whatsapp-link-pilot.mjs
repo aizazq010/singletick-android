@@ -5,7 +5,7 @@
 // Start only when a user taps Start pairing in the Android app.
 // Do not print numbers, codes, auth keys, chats, messages, or JIDs.
 import makeWASocket, {
-  useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestWaWebVersion
+  useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestWaWebVersion, downloadMediaMessage
 } from '@whiskeysockets/baileys'
 import pino from 'pino'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
@@ -14,6 +14,9 @@ import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldR
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
 import { startQrDisplay } from './qr-display.mjs'
 import { createSafePairingTrace } from './safe-pairing-trace.mjs'
+import { createMessageService } from './message-service.mjs'
+import { startApiServer } from './api-server.mjs'
+import https from 'node:https'
 import { createRuntimeHealthTracker, safeAndroidPowerSnapshot } from './runtime-health.mjs'
 
 const root = process.cwd()
@@ -82,6 +85,33 @@ function errorName(err) {
 }
 mkdirSync(root, {recursive:true})
 let socket = null
+let messageService = null
+let apiServer = null
+// Message/HOLD layer is best-effort: it must never affect the connection.
+async function startMessageLayer() {
+  try {
+    messageService = createMessageService({
+      dir: root,
+      getSocket: () => (milestone === 'connected' ? socket : null),
+      downloadMedia: msg => downloadMediaMessage(msg, 'buffer', {}),
+      fetchBuffer: url => new Promise((resolve, reject) => {
+        if (!/^https:\/\//.test(url)) return reject(new Error('bad_url'))
+        https.get(url, { timeout: 15000 }, res => {
+          if (res.statusCode !== 200) { res.resume(); return reject(new Error('http')) }
+          const parts = []; let n = 0
+          res.on('data', c => { n += c.length; if (n > 2097152) { res.destroy(); reject(new Error('big')) } else parts.push(c) })
+          res.on('end', () => resolve(Buffer.concat(parts)))
+          res.on('error', reject)
+        }).on('error', reject).on('timeout', function () { this.destroy(new Error('timeout')) })
+      })
+    })
+    apiServer = await startApiServer({
+      dir: root, service: messageService,
+      getStatus: () => ({ connected: milestone === 'connected', phase: milestone })
+    })
+    pushEvent('message_layer_up')
+  } catch { pushEvent('message_layer_failed'); messageService = null }
+}
 let stopRequested = false
 let pairedCode = ''
 let startedPairing = false
@@ -149,6 +179,7 @@ async function finish(phase = 'stopped', fields = {}) {
   clearInterval(heartbeatTimer)
   try { traceCounter?.stop() } catch {}
   try { await credentialWrites; if (saveCreds) await saveCreds() } catch { credentialSaveFailed = true }
+  try { messageService?.flush() } catch {}
   try { socket?.end(undefined) } catch {}
   try { await qrDisplay?.close() } catch {}
   qrDisplayUrl = ''
@@ -190,6 +221,7 @@ try {
   registered = hasPairedIdentity(auth.state.creds)
   registrationSeen = registered
   pairedCredentialsOnDisk = registered
+  if (registered) await startMessageLayer()
   if (config.mode === 'qr' && registered) {
     report('resume_required', {reason:'existing_registered_session'})
     process.exit(2)
@@ -283,8 +315,12 @@ try {
     markOnlineOnConnect: false,
     connectTimeoutMs: 60000,
     keepAliveIntervalMs: 25000,
-    getMessage: async () => undefined
+    getMessage: async () => undefined,
+    shouldHoldDeliveryReceipt: (jid, participant, id) => {
+      try { return messageService ? messageService.shouldHoldDeliveryReceipt(jid, participant, id) : false } catch { return false }
+    }
   })
+  try { messageService?.attach(thisSocket) } catch {}
   socket = thisSocket
   saveCreds = currentAuth.saveCreds
   milestone = hasPairedIdentity(currentAuth.state.creds) ? 'connecting_saved_session' : 'waiting_for_pairing'
@@ -342,6 +378,7 @@ try {
         if (fromTransientRecovery) automaticRecoverySuccessCount += 1
         pairedCredentialsOnDisk = hasPairedIdentity(currentAuth.state.creds)
         milestone = 'connected'
+        if (!messageService && !apiServer) { await startMessageLayer(); try { messageService?.attach(thisSocket) } catch {} }
         pushEvent('connected')
         try { writeFileSync(autostartFile, '1', { mode: 0o600 }) } catch {}
         report('connected')

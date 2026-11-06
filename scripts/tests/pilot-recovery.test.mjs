@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PILOT_FILES = ['whatsapp-link-pilot.mjs', 'link-policy.mjs', 'wa-web-version.mjs',
-  'qr-display.mjs', 'safe-pairing-trace.mjs', 'runtime-health.mjs']
+  'qr-display.mjs', 'safe-pairing-trace.mjs', 'runtime-health.mjs', 'hold-engine.mjs', 'message-service.mjs', 'api-server.mjs']
 
 function stubPackage(root, name, source) {
   const dir = join(root, 'node_modules', ...name.split('/'))
@@ -23,6 +23,8 @@ function stubPackage(root, name, source) {
 function makeWorkdir() {
   const root = mkdtempSync(join(tmpdir(), 'singletick-pilot-'))
   for (const file of PILOT_FILES) copyFileSync(join(scripts, file), join(root, file))
+  mkdirSync(join(root, 'ui'), { recursive: true })
+  copyFileSync(join(scripts, 'ui', 'index.html'), join(root, 'ui', 'index.html'))
   stubPackage(root, 'pino', 'export default function pino() { return {} }')
   stubPackage(root, 'qrcode', 'export default { toDataURL: async () => "data:," }')
   stubPackage(root, '@whiskeysockets/baileys', `
@@ -51,6 +53,7 @@ export async function useMultiFileAuthState() {
 }
 export const Browsers = { ubuntu: () => ['Ubuntu', 'Chrome', '1'] }
 export const DisconnectReason = {}
+export async function downloadMediaMessage() { return Buffer.from('x') }
 export async function fetchLatestWaWebVersion() { return { isLatest: true, version: [2, 3000, 1] } }
 `)
   writeFileSync(join(root, 'connection-config.json'), '{"mode":"resume"}\n')

@@ -355,13 +355,18 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(21), dp(25), dp(21), dp(25));
         scroll.addView(root);
         root.addView(text("SingleTick", 29, GREEN, true));
-        root.addView(text("V8.22 · Self-healing link", 14, MUTE, false));
+        root.addView(text("V8.23 · Chats + selective HOLD", 14, MUTE, false));
         statusLine = text("Link: checking…", 14, MUTE, true);
         root.addView(statusLine);
+        Button chats = new Button(this);
+        chats.setText("Open chats (HOLD controls)");
+        chats.setAllCaps(false);
+        chats.setOnClickListener(v -> startActivity(new android.content.Intent(this, ChatsActivity.class)));
+        root.addView(chats);
         root.addView(gap(14));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
-        root.addView(card("WhatsApp link pilot · EXPERIMENTAL", "Baileys pairing can be started only by you. This build does not yet show chats, send messages or implement selective HOLD."));
+        root.addView(card("WhatsApp link pilot · EXPERIMENTAL", "Baileys pairing can be started only by you. Chats, replies and selective HOLD are under "Open chats"."));
         root.addView(gap(12));
         root.addView(card("Account security", "Use a disposable test WhatsApp account and trusted local Wi-Fi only. Private credentials stay on the phone. The temporary PC QR URL is sensitive; do not share it publicly. Uninstalling removes saved sessions."));
 

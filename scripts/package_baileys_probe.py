@@ -14,6 +14,7 @@ VERSION_SCRIPT = ROOT / "scripts" / "wa-web-version.mjs"
 QR_SCRIPT = ROOT / "scripts" / "qr-display.mjs"
 TRACE_SCRIPT = ROOT / "scripts" / "safe-pairing-trace.mjs"
 HEALTH_SCRIPT = ROOT / "scripts" / "runtime-health.mjs"
+EXTRA_SCRIPTS = ("message-service.mjs", "api-server.mjs", "baileys-hold-patch.mjs")
 HOLD_SCRIPT = ROOT / "scripts" / "hold-engine.mjs"
 OUT = ROOT / "app" / "src" / "main" / "assets" / "baileys-preflight.zip"
 MAX_FILES = 25000
@@ -56,6 +57,9 @@ def main():
         archive.write(TRACE_SCRIPT, "safe-pairing-trace.mjs")
         archive.write(HEALTH_SCRIPT, "runtime-health.mjs")
         archive.write(HOLD_SCRIPT, "hold-engine.mjs")
+        for extra in EXTRA_SCRIPTS:
+            archive.write(ROOT / "scripts" / extra, extra)
+        archive.write(ROOT / "scripts" / "ui" / "index.html", "ui/index.html")
         for file, rel in paths:
             archive.write(file, rel)
     with zipfile.ZipFile(OUT) as verify:

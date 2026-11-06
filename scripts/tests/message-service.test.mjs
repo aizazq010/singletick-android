@@ -1,0 +1,137 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { EventEmitter } from 'node:events'
+import { createMessageService, describeMessage } from '../message-service.mjs'
+import { startApiServer } from '../api-server.mjs'
+
+const J = '111@s.whatsapp.net', G = '222@g.us'
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'msvc-'))
+  const sock = { ev: new EventEmitter(), receipts: [], sent: [], reads: [], failReceipt: false }
+  sock.ev.on = sock.ev.on.bind(sock.ev)
+  sock.sendReceipt = async (...a) => { if (sock.failReceipt) throw new Error('net'); sock.receipts.push(a) }
+  sock.sendMessage = async (jid, c) => { sock.sent.push([jid, c]); return { key: { id: 'out' + sock.sent.length } } }
+  sock.readMessages = async k => { sock.reads.push(k) }
+  sock.groupMetadata = async () => ({ subject: 'Team' })
+  sock.profilePictureUrl = async () => 'https://x/p.jpg'
+  const svc = createMessageService({ dir, getSocket: () => sock, downloadMedia: async () => Buffer.from('bytes'), fetchBuffer: async () => Buffer.from('jpg') })
+  svc.attach(sock)
+  const incoming = (jid, id, message, extra = {}) => ({ key: { remoteJid: jid, id, fromMe: false, ...extra.key }, message, messageTimestamp: 1700000000, pushName: extra.pushName })
+  return { dir, sock, svc, incoming }
+}
+const flushAsync = () => new Promise(r => setTimeout(r, 30))
+
+test('describeMessage: text, link text, media kinds, wrappers, ignored types', () => {
+  assert.equal(describeMessage({ conversation: 'see https://a.b/c' }).text, 'see https://a.b/c')
+  assert.equal(describeMessage({ imageMessage: { caption: 'x' } }).kind, 'image')
+  assert.equal(describeMessage({ audioMessage: { ptt: true } }).kind, 'voice')
+  assert.equal(describeMessage({ audioMessage: {} }).kind, 'audio')
+  assert.equal(describeMessage({ videoMessage: {} }).kind, 'video')
+  assert.equal(describeMessage({ ephemeralMessage: { message: { documentMessage: { fileName: 'a.pdf', mimetype: 'application/pdf' } } } }).name, 'a.pdf')
+  assert.equal(describeMessage({ reactionMessage: {} }), null)
+})
+
+test('held chat: receipt withheld, message stored with held flag, pending counted, per-chat only', async () => {
+  const { svc, incoming } = setup()
+  await svc.ingest(incoming(J, 'a', { conversation: 'hi' }, { pushName: 'Sam' }), 'notify')
+  svc.setMode(J, 'hold'); // chat existed first
+  assert.equal(svc.shouldHoldDeliveryReceipt(J, undefined, 'b'), true)
+  assert.equal(svc.shouldHoldDeliveryReceipt('999@s.whatsapp.net', undefined, 'c'), false) // other chat unaffected
+  assert.equal(svc.shouldHoldDeliveryReceipt('status@broadcast', undefined, 'd'), false)
+  await svc.ingest(incoming(J, 'b', { conversation: 'second' }), 'notify')
+  assert.equal(svc.chat(J).messages.find(m => m.id === 'b').held, true)
+  assert.equal(svc.chats()[0].pending, 1)
+  assert.equal(svc.chats()[0].name, 'Sam')
+  svc.setMaster(false)
+  assert.equal(svc.shouldHoldDeliveryReceipt(J, undefined, 'e'), false)
+})
+
+test('reply releases + reads then sends; failed release keeps pending but still reports', async () => {
+  const { svc, sock, incoming } = setup()
+  await svc.ingest(incoming(J, 'a', { conversation: 'hi' }), 'notify')
+  svc.setMode(J, 'hold')
+  svc.shouldHoldDeliveryReceipt(J, undefined, 'a'); svc.shouldHoldDeliveryReceipt(J, undefined, 'b')
+  sock.failReceipt = true
+  const bad = await svc.release(J)
+  assert.equal(bad.ok, false); assert.equal(svc.chats()[0].pending, 2)
+  sock.failReceipt = false
+  const r = await svc.reply(J, 'ok')
+  assert.equal(r.released, 2)
+  assert.deepEqual(sock.receipts[0], [J, undefined, ['a', 'b']])
+  assert.equal(sock.reads.length, 1)
+  assert.equal(sock.sent[0][1].text, 'ok')
+  assert.equal(svc.chats()[0].pending, 0)
+  assert.equal(svc.chat(J).messages.at(-1).me, true)
+})
+
+test('group receipts keep the participant, grouped per sender', async () => {
+  const { svc, sock, incoming } = setup()
+  await svc.ingest(incoming(G, 'g0', { conversation: 'x' }, { key: { participant: 'p1@lid' }, pushName: 'P1' }), 'notify')
+  svc.setMode(G, 'hold')
+  svc.shouldHoldDeliveryReceipt(G, 'p1@lid', 'g1'); svc.shouldHoldDeliveryReceipt(G, 'p2@lid', 'g2'); svc.shouldHoldDeliveryReceipt(G, 'p2@lid', 'g3')
+  await svc.release(G)
+  assert.deepEqual(sock.receipts.map(r => [r[1], r[2]]), [['p1@lid', ['g1']], ['p2@lid', ['g2', 'g3']]])
+  await flushAsync()
+  assert.equal(svc.chats().find(c => c.jid === G).name, 'Team')
+})
+
+test('media is downloaded and served; duplicates ignored; state survives reload', async () => {
+  const { dir, svc, incoming } = setup()
+  const m = incoming(J, 'img1', { imageMessage: { mimetype: 'image/jpeg', caption: 'pic' } })
+  await svc.ingest(m, 'notify'); await svc.ingest(m, 'notify')
+  const c = svc.chat(J)
+  assert.equal(c.messages.length, 1)
+  assert.match(c.messages[0].media, /^[a-f0-9]{20}\.jpg$/)
+  assert.ok(svc.mediaPath(c.messages[0].media))
+  assert.equal(svc.mediaPath('../../etc/passwd'), null)
+  svc.setMode(J, 'hold'); svc.shouldHoldDeliveryReceipt(J, undefined, 'z'); svc.flush()
+  const again = createMessageService({ dir, getSocket: () => null })
+  assert.equal(again.chats()[0].pending, 1)
+  assert.equal(again.chats()[0].mode, 'hold')
+  assert.equal(await svc.photo(J) !== null, true)
+})
+
+test('slash commands mirror the desktop set', async () => {
+  const { svc, sock, incoming } = setup()
+  await svc.ingest(incoming(J, 'a', { conversation: 'hi' }, { pushName: 'Sam' }), 'notify')
+  assert.match(await svc.runCommand('/chats'), /1\. Sam · NORMAL/)
+  assert.match(await svc.runCommand('/use 1'), /Using: Sam/)
+  assert.match(await svc.runCommand('/hold'), /HOLD/)
+  assert.match(await svc.runCommand('/list'), /Sam/)
+  svc.shouldHoldDeliveryReceipt(J, undefined, 'x')
+  assert.match(await svc.runCommand('/pending'), /Sam: 1/)
+  assert.match(await svc.runCommand('/release'), /sent 1/)
+  svc.shouldHoldDeliveryReceipt(J, undefined, 'y')
+  assert.match(await svc.runCommand('/reply hello'), /Replied/)
+  assert.equal(sock.sent.length, 1)
+  assert.match(await svc.runCommand('/normal'), /NORMAL/)
+  assert.match(await svc.runCommand('/master off'), /OFF/)
+  assert.match(await svc.runCommand('/nope'), /Commands:/)
+})
+
+test('API: token required, state/chat/mode/reply work, bad input rejected', async () => {
+  const { dir, svc, incoming } = setup()
+  await svc.ingest(incoming(J, 'a', { conversation: 'hi' }, { pushName: 'Sam' }), 'notify')
+  const api = await startApiServer({ dir, service: svc, getStatus: () => ({ connected: true, phase: 'connected' }) })
+  const base = `http://127.0.0.1:${api.port}`, h = { 'x-token': api.token, 'content-type': 'application/json' }
+  try {
+    assert.equal((await fetch(base + '/api/state')).status, 401)
+    assert.equal((await fetch(base + '/api/state?t=wrong')).status, 401)
+    const st = await (await fetch(base + '/api/state', { headers: h })).json()
+    assert.equal(st.chats[0].name, 'Sam'); assert.equal(st.status.connected, true)
+    assert.equal((await fetch(base + '/?t=' + api.token)).status, 200)
+    const mode = await fetch(base + '/api/mode', { method: 'POST', headers: h, body: JSON.stringify({ jid: J, mode: 'hold' }) })
+    assert.equal(mode.status, 200)
+    assert.equal((await fetch(base + '/api/mode', { method: 'POST', headers: h, body: JSON.stringify({ jid: J, mode: 'x' }) })).status, 400)
+    assert.equal((await fetch(base + '/api/mode', { method: 'POST', headers: { 'x-token': api.token }, body: '{}' })).status, 415)
+    const rep = await fetch(base + '/api/reply', { method: 'POST', headers: h, body: JSON.stringify({ jid: J, text: 'yo' }) })
+    assert.equal(rep.status, 200)
+    assert.equal((await fetch(base + '/api/reply', { method: 'POST', headers: h, body: JSON.stringify({ jid: J, text: '  ' }) })).status, 409)
+    assert.equal((await fetch(base + '/media/..%2f..%2fapi.json', { headers: h })).status, 404)
+    const chat = await (await fetch(base + '/api/chat?jid=' + encodeURIComponent(J), { headers: h })).json()
+    assert.equal(chat.messages.at(-1).text, 'yo')
+  } finally { await api.close() }
+})
