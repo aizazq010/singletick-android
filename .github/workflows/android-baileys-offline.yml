@@ -56,6 +56,8 @@ jobs:
         working-directory: engine-preflight
         run: |
           npm install --ignore-scripts --omit=dev --no-audit --no-fund
+          node ../scripts/baileys-hold-patch.mjs node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js
+          grep -q SINGLETICK_HOLD node_modules/@whiskeysockets/baileys/lib/Socket/messages-recv.js
           cp ../scripts/baileys-import-preflight.mjs ./baileys-import-preflight.mjs
           node ./baileys-import-preflight.mjs
       - name: Compare both official Baileys versions offline
@@ -73,6 +75,7 @@ jobs:
           node --check scripts/tests/credential-persistence.test.mjs
           node --check scripts/whatsapp-link-pilot.mjs
           node --test scripts/tests/pilot-recovery.test.mjs
+          node --test scripts/tests/hold-engine.test.mjs
           node --check scripts/safe-pairing-trace.mjs
           node --check scripts/runtime-health.mjs
           node --check scripts/engine-compat-check.mjs

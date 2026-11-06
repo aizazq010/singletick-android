@@ -14,6 +14,7 @@ VERSION_SCRIPT = ROOT / "scripts" / "wa-web-version.mjs"
 QR_SCRIPT = ROOT / "scripts" / "qr-display.mjs"
 TRACE_SCRIPT = ROOT / "scripts" / "safe-pairing-trace.mjs"
 HEALTH_SCRIPT = ROOT / "scripts" / "runtime-health.mjs"
+HOLD_SCRIPT = ROOT / "scripts" / "hold-engine.mjs"
 OUT = ROOT / "app" / "src" / "main" / "assets" / "baileys-preflight.zip"
 MAX_FILES = 25000
 MAX_SIZE = 160 * 1024 * 1024
@@ -27,6 +28,9 @@ def main():
     assert QR_SCRIPT.is_file(), "LAN QR display script absent"
     assert TRACE_SCRIPT.is_file(), "Safe pairing trace script absent"
     assert HEALTH_SCRIPT.is_file(), "Runtime health script absent"
+    assert HOLD_SCRIPT.is_file(), "Hold engine script absent"
+    recv = MODULES / "@whiskeysockets/baileys/lib/Socket/messages-recv.js"
+    assert "SINGLETICK_HOLD" in recv.read_text(encoding="utf8"), "Baileys HOLD patch not applied"
     paths = []
     total = 0
     for file in sorted(MODULES.rglob("*")):
@@ -51,6 +55,7 @@ def main():
         archive.write(QR_SCRIPT, "qr-display.mjs")
         archive.write(TRACE_SCRIPT, "safe-pairing-trace.mjs")
         archive.write(HEALTH_SCRIPT, "runtime-health.mjs")
+        archive.write(HOLD_SCRIPT, "hold-engine.mjs")
         for file, rel in paths:
             archive.write(file, rel)
     with zipfile.ZipFile(OUT) as verify:
