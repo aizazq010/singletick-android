@@ -366,7 +366,7 @@ public final class MainActivity extends Activity {
         root.addView(gap(14));
         root.addView(card("ANDROID SERVICE INTEGRATED", "The foreground service runs in a separate Android process and monitors the device's validated network state. It can be stopped at any time."));
         root.addView(gap(12));
-        root.addView(card("WhatsApp link pilot · EXPERIMENTAL", "Baileys pairing can be started only by you. Chats, replies and selective HOLD are under "Open chats"."));
+        root.addView(card("WhatsApp link pilot · EXPERIMENTAL", "Baileys pairing can be started only by you. Chats, replies and selective HOLD are under Open chats."));
         root.addView(gap(12));
         root.addView(card("Account security", "Use a disposable test WhatsApp account and trusted local Wi-Fi only. Private credentials stay on the phone. The temporary PC QR URL is sensitive; do not share it publicly. Uninstalling removes saved sessions."));
 
