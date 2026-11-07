@@ -1,7 +1,7 @@
 // Loopback-only HTTP API + static UI for the in-app WebView. Token-gated.
 // Binds 127.0.0.1 only; the token lives in api.json inside the app-private dir.
 import http from 'node:http'
-import { readFileSync, writeFileSync, existsSync, createReadStream, statSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, createReadStream, statSync, mkdirSync, createWriteStream, unlinkSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -11,7 +11,7 @@ const MAX_BODY = 64 * 1024
 const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp4: 'video/mp4', ogg: 'audio/ogg', mp3: 'audio/mpeg',
   m4a: 'audio/mp4', pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel' }
 
-export function startApiServer({ dir, service, getStatus, uiDir = join(dirname(fileURLToPath(import.meta.url)), 'ui') }) {
+export function startApiServer({ dir, service, getStatus, port: preferredPort = PREFERRED_PORT, uiDir = join(dirname(fileURLToPath(import.meta.url)), 'ui') }) {
   const apiFile = join(dir, 'api.json')
   let token
   try { token = JSON.parse(readFileSync(apiFile, 'utf8')).token } catch { }
@@ -78,6 +78,24 @@ export function startApiServer({ dir, service, getStatus, uiDir = join(dirname(f
         res.writeHead(200, { ...headers, 'content-length': size })
         return createReadStream(file).pipe(res)
       }
+      if (req.method === 'POST' && url.pathname === '/api/send-file') {
+        // Raw binary body (no multipart). Metadata in custom headers, so a cross-site form cannot call it.
+        const jid = String(req.headers['x-jid'] || '')
+        if (!service.hasChat(jid)) return send(res, 400, { error: 'bad_request' })
+        const declared = Number(req.headers['content-length'] || 0)
+        if (!declared || declared > service.MAX_UPLOAD) return send(res, 413, { error: 'file_size' })
+        mkdirSync(join(dir, 'uploads'), { recursive: true })
+        const tmp = join(dir, 'uploads', randomBytes(8).toString('hex'))
+        let size = 0
+        await new Promise((resolve, reject) => {
+          const out = createWriteStream(tmp)
+          req.on('data', c => { size += c.length; if (size > service.MAX_UPLOAD) { req.destroy(); out.destroy(); reject(new Error('file_size')) } })
+          req.pipe(out); out.on('finish', resolve); out.on('error', reject); req.on('error', reject)
+        }).catch(e => { try { unlinkSync(tmp) } catch { } throw e })
+        const dec = v => { try { return decodeURIComponent(String(v || '')) } catch { return '' } }
+        return send(res, 200, await service.sendFile(jid, tmp, {
+          mime: req.headers['content-type'], name: dec(req.headers['x-filename']), caption: dec(req.headers['x-caption']) }))
+      }
       if (req.method === 'POST') {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return send(res, 415, { error: 'json_only' })
         const body = await readBody(req)
@@ -98,7 +116,7 @@ export function startApiServer({ dir, service, getStatus, uiDir = join(dirname(f
       }
       send(res, 404, { error: 'not_found' })
     } catch (e) {
-      const known = ['not_connected', 'empty', 'too_big', 'bad_json'].includes(e?.message)
+      const known = ['not_connected', 'empty', 'too_big', 'bad_json', 'file_size'].includes(e?.message)
       send(res, known ? 409 : 500, { error: known ? e.message : 'internal' })
     }
   })
@@ -112,6 +130,6 @@ export function startApiServer({ dir, service, getStatus, uiDir = join(dirname(f
       resolve({ port, token, close: () => new Promise(r => server.close(() => r())) })
     }
     server.once('listening', done)
-    listen(PREFERRED_PORT)
+    listen(preferredPort)
   })
 }

@@ -8,7 +8,7 @@ import makeWASocket, {
   useMultiFileAuthState, Browsers, DisconnectReason, fetchLatestWaWebVersion, downloadMediaMessage
 } from '@whiskeysockets/baileys'
 import pino from 'pino'
-import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync, existsSync, appendFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { normalizeStartConfig, applyCredentialUpdate, hasPairedIdentity, shouldRetryRegistration, transientRecoveryDelayMs, recoveryStreakAfterClose, RECOVERY_BACKOFF_MS, delayAfterNetworkHint, safeReason } from './link-policy.mjs'
 import { validatedWebVersion, readableWebVersion } from './wa-web-version.mjs'
@@ -93,6 +93,12 @@ async function startMessageLayer() {
     messageService = createMessageService({
       dir: root,
       getSocket: () => (milestone === 'connected' ? socket : null),
+      // Android posts a notification for each line (app-private file; Java tracks its own offset).
+      onIncoming: n => {
+        const file = join(root, 'notifications.jsonl')
+        try { if (existsSync(file) && statSync(file).size > 262144) writeFileSync(file, '') } catch {}
+        appendFileSync(file, JSON.stringify({ j: n.jid, n: n.name, s: n.sender || '', x: String(n.text).slice(0, 200), t: n.t }) + '\n')
+      },
       downloadMedia: msg => downloadMediaMessage(msg, 'buffer', {}),
       fetchBuffer: url => new Promise((resolve, reject) => {
         if (!/^https:\/\//.test(url)) return reject(new Error('bad_url'))

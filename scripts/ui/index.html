@@ -40,7 +40,7 @@ a{color:#7ab7ff} .doc{display:block;padding:8px;border:1px solid var(--line);bor
 <div id="banner" class="hidden" style="padding:8px 12px;background:#2a1a00;color:var(--warn);font-size:13px"></div>
 <div id="list"></div><div id="msgs" class="hidden"></div>
 <div id="con"><div id="out"></div><input id="cmd" placeholder="/chats /use N /hold /normal /list /pending /release /reply text" autocomplete="off" autocapitalize="off"></div>
-<div class="bar hidden" id="comp"><input id="txt" placeholder="Reply (releases held ticks)" autocomplete="off"><button id="send">Send</button></div>
+<div class="bar hidden" id="comp"><button id="att" aria-label="Attach">📎</button><input id="file" type="file" class="hidden"><input id="txt" placeholder="Reply (releases held ticks)" autocomplete="off"><button id="send">Send</button></div>
 </div><script>
 const $=id=>document.getElementById(id);let cur=null,state=null,busy=false
 const api=(p,b)=>fetch(p,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json().then(j=>({ok:r.ok,j})))
@@ -57,11 +57,18 @@ const ban=$('banner');if(!s.connected){ban.textContent='Engine not connected ('+
 async function refresh(){if(busy)return;try{const r=await api('/api/state');if(!r.ok)return;state=r.j;renderTop();if(!cur)renderList();else await loadChat(false)}catch{$('dot').className='dot'}}
 async function loadChat(scroll){const r=await api('/api/chat?jid='+encodeURIComponent(cur));if(!r.ok)return;const c=r.j,M=$('msgs');const atEnd=scroll||M.scrollHeight-M.scrollTop-M.clientHeight<80;
 $('ct').textContent=c.name+(c.group?' (group)':'');const mb=$('mode');mb.textContent=c.mode==='hold'?'HOLD':'NORMAL';mb.className=c.mode==='hold'?'hold':'';$('rel').textContent='Release'+(c.pending?' ('+c.pending+')':'');
-M.textContent='';for(const m of c.messages){const d=el('div','m'+(m.me?' me':'')+(m.held?' held':''));if(m.fromName&&!m.me)d.append(el('div','who',m.fromName));
-if(m.media){const u='/media/'+m.media;if(m.kind==='image'||m.kind==='sticker'){const i=new Image();i.src=u;i.loading='lazy';d.append(i)}else if(m.kind==='video'){const v=el('video');v.src=u;v.controls=true;v.preload='metadata';d.append(v)}else if(m.kind==='audio'||m.kind==='voice'){const a=el('audio');a.src=u;a.controls=true;a.preload='none';d.append(el('div','who',m.kind==='voice'?'Voice note':'Audio'),a)}else{const a=el('a','doc','📄 '+(m.name||'file'));a.href=u;a.setAttribute('download',m.name||'file');d.append(a)}}
-else if(m.kind!=='text')d.append(el('div','who','['+m.kind+(m.mediaFailed?' not downloaded':'')+']'));
-if(m.text){const t=el('div');linkify(m.text,t);d.append(t)}d.append(el('div','ts',fmt(m.t)+(m.held?' · held (1 tick)':'')));M.append(d)}
+syncMessages(M,c.messages)
 if(atEnd)M.scrollTop=M.scrollHeight}
+function buildMsg(m){const d=el('div','m'+(m.me?' me':''));d.dataset.id=m.id;if(m.fromName&&!m.me)d.append(el('div','who',m.fromName));
+if(m.media){const u='/media/'+m.media;if(m.kind==='image'||m.kind==='sticker'){const i=new Image();i.src=u;i.loading='lazy';d.append(i)}else if(m.kind==='video'){const v=el('video');v.src=u;v.controls=true;v.preload='metadata';v.playsInline=true;d.append(v)}else if(m.kind==='audio'||m.kind==='voice'){const a=el('audio');a.src=u;a.controls=true;a.preload='none';d.append(el('div','who',m.kind==='voice'?'Voice note':'Audio'),a)}else{const a=el('a','doc','📄 '+(m.name||'file'));a.href=u;a.setAttribute('download',m.name||'file');d.append(a)}}
+else if(m.kind==='viewonce')d.append(el('div','who','View once'));else if(m.kind!=='text')d.append(el('div','who','['+m.kind+(m.mediaFailed?' not downloaded':'')+']'));
+if(m.text){const t=el('div');linkify(m.text,t);d.append(t)}const ts=el('div','ts');ts.className='ts';d.append(ts);return d}
+// Keyed update: existing nodes (and any playing video/audio) are never recreated by polling.
+function syncMessages(M,list){const have=new Map();for(const n of M.children)have.set(n.dataset.id,n);const seen=new Set();let prev=null
+for(const m of list){seen.add(m.id);let n=have.get(m.id);const sig=m.media?'m':'x';if(n&&n.dataset.sig!==sig&&!n.querySelector('video,audio')){n.remove();n=null}
+if(!n){n=buildMsg(m);n.dataset.sig=sig;M.insertBefore(n,prev?prev.nextSibling:M.firstChild)}
+n.classList.toggle('held',!!m.held);const ts=n.querySelector('.ts');const label=fmt(m.t)+(m.held?' · held (1 tick)':'');if(ts.textContent!==label)ts.textContent=label;prev=n}
+for(const [id,n] of have)if(!seen.has(id))n.remove()}
 async function openChat(jid){cur=jid;$('list').classList.add('hidden');$('hl').classList.add('hidden');$('hc').classList.remove('hidden');$('msgs').classList.remove('hidden');$('comp').classList.remove('hidden');await loadChat(true)}
 function closeChat(){cur=null;$('msgs').classList.add('hidden');$('comp').classList.add('hidden');$('hc').classList.add('hidden');$('list').classList.remove('hidden');$('hl').classList.remove('hidden');refresh()}
 $('back').onclick=closeChat
@@ -69,8 +76,14 @@ $('master').onclick=async()=>{await api('/api/master',{on:!state.masterOn});refr
 $('mode').onclick=async()=>{const hold=$('mode').textContent!=='HOLD';await api('/api/mode',{jid:cur,mode:hold?'hold':'normal'});loadChat(false)}
 $('rel').onclick=async()=>{busy=true;$('rel').disabled=true;const r=await api('/api/release',{jid:cur});busy=false;$('rel').disabled=false;if(!r.j.ok&&r.j.remaining)alert(r.j.remaining+' still pending (send failed). Try again when connected.');loadChat(false)}
 async function sendReply(){const t=$('txt').value.trim();if(!t)return;$('send').disabled=true;const r=await api('/api/reply',{jid:cur,text:t});$('send').disabled=false;if(r.ok){$('txt').value='';loadChat(true)}else alert(r.j.error==='not_connected'?'Not connected to WhatsApp right now.':'Send failed')}
+$('att').onclick=()=>$('file').click()
+$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;if(f.size>64*1024*1024){alert('File too large (max 64 MB).');return}
+$('att').disabled=$('send').disabled=true;$('att').textContent='…';busy=true
+try{const r=await fetch('/api/send-file',{method:'POST',headers:{'content-type':f.type||'application/octet-stream','x-jid':cur,'x-filename':encodeURIComponent(f.name),'x-caption':encodeURIComponent($('txt').value.trim())},body:f});const j=await r.json();
+if(r.ok){$('txt').value='';}else alert(j.error==='not_connected'?'Not connected to WhatsApp right now.':'Send failed ('+(j.error||r.status)+')')}catch{alert('Send failed')}
+busy=false;$('att').disabled=$('send').disabled=false;$('att').textContent='📎';loadChat(true)}
 $('send').onclick=sendReply;$('txt').onkeydown=e=>{if(e.key==='Enter')sendReply()}
 $('cb').onclick=()=>{const c=$('con');c.style.display=c.style.display==='block'?'none':'block'}
 $('cmd').onkeydown=async e=>{if(e.key!=='Enter')return;const t=$('cmd').value.trim();if(!t)return;$('cmd').value='';const r=await api('/api/command',{text:t});$('out').textContent='> '+t+'\n'+(r.j.output||r.j.error||'');refresh()}
-refresh();setInterval(refresh,3000)
+refresh().then(()=>{const m=/^#chat=(.+)$/.exec(location.hash);if(m){const j=decodeURIComponent(m[1]);if(state&&state.chats.some(c=>c.jid===j))openChat(j)}});addEventListener('hashchange',()=>{const m=/^#chat=(.+)$/.exec(location.hash);if(m&&state){const j=decodeURIComponent(m[1]);if(state.chats.some(c=>c.jid===j))openChat(j)}});setInterval(refresh,3000)
 </script></body></html>

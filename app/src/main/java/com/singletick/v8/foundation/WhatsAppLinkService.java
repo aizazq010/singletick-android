@@ -139,7 +139,7 @@ public final class WhatsAppLinkService extends Service {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this,CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("SingleTick V8.22 · linked")
+            .setContentTitle("SingleTick V8.23 · linked")
             .setContentText("Keeping the link alive. Tap Stop to end it.")
             .setOngoing(true)
             .setContentIntent(open)
@@ -147,7 +147,9 @@ public final class WhatsAppLinkService extends Service {
             .build();
     }
 
+    private MessageNotifier notifier;
     private void startKeepAlive() {
+        try { if (notifier == null) notifier = new MessageNotifier(this, dataDir()); notifier.start(); } catch (RuntimeException e) { log("notifier_failed"); }
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         if (power == null) return;
         deepSleepBaselineMs = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis();
@@ -255,6 +257,7 @@ public final class WhatsAppLinkService extends Service {
         powerMonitorThread.start();
     }
     private void stopKeepAlive() {
+        if (notifier != null) { notifier.stop(); notifier = null; }
         powerMonitorRunning = false;
         if (powerMonitorThread != null) powerMonitorThread.interrupt();
         if (networkCallback != null) {

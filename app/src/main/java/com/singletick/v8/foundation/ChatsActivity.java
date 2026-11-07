@@ -11,6 +11,8 @@ import android.provider.MediaStore;
 import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceError;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -31,6 +33,9 @@ public class ChatsActivity extends Activity {
     private WebView web;
     private String base = "";
     private String token = "";
+    private String openJid = "";
+    private ValueCallback<Uri[]> chooser;
+    private static final int PICK = 41;
 
     private File dataDir() { return new File(getFilesDir(), "wa-pilot"); }
 
@@ -56,7 +61,10 @@ public class ChatsActivity extends Activity {
     }
 
     private void load() {
-        if (readApi()) web.loadUrl(base + "/?t=" + token); else showOffline();
+        if (!readApi()) { showOffline(); return; }
+        String hash = openJid.isEmpty() ? "" : "#chat=" + Uri.encode(openJid);
+        openJid = "";
+        web.loadUrl(base + "/?t=" + token + hash);
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -86,8 +94,34 @@ public class ChatsActivity extends Activity {
                 if (request.isForMainFrame()) showOffline();
             }
         });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (chooser != null) chooser.onReceiveValue(null);
+                chooser = callback;
+                try {
+                    Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                    startActivityForResult(Intent.createChooser(pick, "Send file"), PICK);
+                } catch (Exception e) { chooser = null; callback.onReceiveValue(null); return false; }
+                return true;
+            }
+        });
         web.setDownloadListener((url, ua, disposition, mime, length) -> saveDocument(url, mime));
+        openJid = getIntent().getStringExtra("jid") == null ? "" : getIntent().getStringExtra("jid");
         load();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String jid = intent.getStringExtra("jid");
+        if (jid != null && !jid.isEmpty()) { openJid = jid; load(); }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request != PICK) { super.onActivityResult(request, result, data); return; }
+        if (chooser != null) {
+            chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            chooser = null;
+        }
     }
 
     @Override protected void onResume() { super.onResume(); if (web != null && web.getUrl() == null) load(); }

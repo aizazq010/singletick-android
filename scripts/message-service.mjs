@@ -1,8 +1,8 @@
 // Message store + HOLD orchestration + slash-command parity. Dependencies
 // (socket, media download, photo fetch) are injected so it is testable offline.
 // Data stays in the app-private working directory; nothing is logged.
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync, unlinkSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync, unlinkSync, statSync, copyFileSync } from 'node:fs'
+import { join, basename } from 'node:path'
 import { createHash } from 'node:crypto'
 import { createHoldStore } from './hold-engine.mjs'
 
@@ -52,7 +52,7 @@ export const isGroupJid = jid => typeof jid === 'string' && jid.endsWith('@g.us'
 const isUserChat = jid => typeof jid === 'string' && (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid') || isGroupJid(jid))
 const phoneLabel = jid => '+' + String(jid).split('@')[0].split(':')[0]
 
-export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffer, now = () => Date.now() }) {
+export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffer, onIncoming, now = () => Date.now() }) {
   mkdirSync(join(dir, 'msgs'), { recursive: true })
   mkdirSync(join(dir, 'media'), { recursive: true })
   mkdirSync(join(dir, 'photos'), { recursive: true })
@@ -110,8 +110,10 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   async function ingest(msg, type) {
     try {
       const key = msg?.key
-      if (!key?.id || !isUserChat(key.remoteJid) || !msg.message) return
-      const d = describeMessage(msg.message)
+      if (!key?.id || !isUserChat(key.remoteJid)) return
+      // WhatsApp does not deliver view-once content to linked devices ("unavailable" node).
+      const d = msg.message ? describeMessage(msg.message)
+        : key.isViewOnce ? { kind: 'viewonce', text: 'View-once message. WhatsApp only lets the primary phone open these.' } : null
       if (!d) return
       const jid = key.remoteJid
       const list = messages(jid)
@@ -129,6 +131,9 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
       if (!fromMe && type !== 'append') c.unread = (c.unread || 0) + 1
       if (!fromMe && !isGroupJid(jid) && msg.pushName) c.pushName = String(msg.pushName).slice(0, 80)
       scheduleSave(jid); saveMeta()
+      if (!fromMe && type === 'notify' && onIncoming && now() - t < 300000) {
+        try { onIncoming({ jid, name: nameOf(jid), sender: rec.fromName, text: rec.text || '[' + d.kind + ']', kind: d.kind, t }) } catch { }
+      }
       if (d.hasMedia && downloadMedia) {
         try {
           const buf = await downloadMedia(msg)
@@ -207,6 +212,34 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
       messageTimestamp: Math.floor(now() / 1000) }, 'notify')
     return { released: rel.sent, releaseOk: rel.ok }
   }
+  const MAX_UPLOAD = 64 * 1024 * 1024
+  // tmpPath: an uploaded file inside dir (ownership passes to this function).
+  async function sendFile(jid, tmpPath, { mime, name, caption } = {}) {
+    try {
+      const type = String(mime || 'application/octet-stream').split(';')[0].toLowerCase().slice(0, 100)
+      const fileName = basename(String(name || 'file')).replace(/[^\w.\- ()]/g, '_').slice(0, 120) || 'file'
+      const text = String(caption || '').slice(0, 1000) || undefined
+      const size = statSync(tmpPath).size
+      if (!size || size > MAX_UPLOAD) throw new Error('file_size')
+      const kind = /^image\/(jpeg|png|webp)$/.test(type) ? 'image' : type.startsWith('video/') ? 'video' : type.startsWith('audio/') ? 'audio' : 'document'
+      const content = kind === 'image' ? { image: { url: tmpPath }, caption: text }
+        : kind === 'video' ? { video: { url: tmpPath }, caption: text, mimetype: type }
+        : kind === 'audio' ? { audio: { url: tmpPath }, mimetype: type }
+        : { document: { url: tmpPath }, mimetype: type, fileName, caption: text }
+      const sock = requireSock()
+      const rel = await release(jid, { read: true }) // sending = answering: deliver + read first
+      const sent = await sock.sendMessage(jid, content)
+      const id = sent?.key?.id || 'local-' + now()
+      const file = hashOf(jid + id) + '.' + safeExt(type, fileName)
+      try { renameSync(tmpPath, join(dir, 'media', file)) } catch { copyFileSync(tmpPath, join(dir, 'media', file)) }
+      const list = messages(jid)
+      list.push({ id, me: true, t: now(), kind, text: text || '', mime: type, name: kind === 'document' ? fileName : undefined, media: file, held: false })
+      const c = meta.chats[jid] ||= { lastTs: 0, preview: '', unread: 0 }
+      c.lastTs = now(); c.preview = text ? text.slice(0, 80) : '[' + kind + ']'
+      scheduleSave(jid); saveMeta()
+      return { kind, released: rel.sent, releaseOk: rel.ok }
+    } finally { try { unlinkSync(tmpPath) } catch { } }
+  }
   function markRead(jid) { if (meta.chats[jid]) { meta.chats[jid].unread = 0; saveMeta() } }
 
   const sortedChats = () => Object.keys(meta.chats).map(chatRow).sort((a, b) => b.lastTs - a.lastTs)
@@ -255,7 +288,7 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   }
 
   return {
-    attach, shouldHoldDeliveryReceipt, ingest, flush, photo, release, reply, markRead, runCommand, hold,
+    attach, shouldHoldDeliveryReceipt, ingest, flush, photo, release, reply, sendFile, MAX_UPLOAD, markRead, runCommand, hold,
     chats: sortedChats,
     chat: (jid, limit = 100) => ({ jid, name: nameOf(jid), group: isGroupJid(jid), mode: hold.modeOf(jid), pending: hold.pendingCount(jid),
       messages: messages(jid).slice(-Math.min(300, limit)) }),

@@ -115,7 +115,7 @@ test('slash commands mirror the desktop set', async () => {
 test('API: token required, state/chat/mode/reply work, bad input rejected', async () => {
   const { dir, svc, incoming } = setup()
   await svc.ingest(incoming(J, 'a', { conversation: 'hi' }, { pushName: 'Sam' }), 'notify')
-  const api = await startApiServer({ dir, service: svc, getStatus: () => ({ connected: true, phase: 'connected' }) })
+  const api = await startApiServer({ dir, service: svc, port: 0, getStatus: () => ({ connected: true, phase: 'connected' }) })
   const base = `http://127.0.0.1:${api.port}`, h = { 'x-token': api.token, 'content-type': 'application/json' }
   try {
     assert.equal((await fetch(base + '/api/state')).status, 401)
@@ -133,5 +133,56 @@ test('API: token required, state/chat/mode/reply work, bad input rejected', asyn
     assert.equal((await fetch(base + '/media/..%2f..%2fapi.json', { headers: h })).status, 404)
     const chat = await (await fetch(base + '/api/chat?jid=' + encodeURIComponent(J), { headers: h })).json()
     assert.equal(chat.messages.at(-1).text, 'yo')
+  } finally { await api.close() }
+})
+
+test('view-once stub becomes a placeholder; incoming notifies, own/history do not', async () => {
+  const events = []
+  const { dir, sock, incoming } = setup()
+  const svc = createMessageService({ dir, getSocket: () => sock, onIncoming: e => events.push(e), now: () => 1700000100000 })
+  await svc.ingest({ key: { remoteJid: J, id: 'v1', fromMe: false, isViewOnce: true }, messageTimestamp: 1700000050 }, 'notify')
+  assert.equal(svc.chat(J).messages[0].kind, 'viewonce')
+  await svc.ingest(incoming(J, 't1', { conversation: 'hello' }, { pushName: 'Sam' }), 'notify')
+  await svc.ingest(incoming(J, 't2', { conversation: 'old' }), 'append')
+  await svc.ingest({ ...incoming(J, 't3', { conversation: 'mine' }), key: { remoteJid: J, id: 't3', fromMe: true } }, 'notify')
+  await svc.ingest({ ...incoming(J, 't4', { conversation: 'stale' }), messageTimestamp: 1600000000 }, 'notify')
+  assert.deepEqual(events.map(e => e.text), ['View-once message. WhatsApp only lets the primary phone open these.', 'hello'])
+})
+
+test('sendFile: picks type, releases first, stores media; oversize/empty rejected', async () => {
+  const { dir, svc, sock, incoming } = setup()
+  const { writeFileSync, existsSync } = await import('node:fs')
+  await svc.ingest(incoming(J, 'a', { conversation: 'hi' }), 'notify')
+  svc.setMode(J, 'hold'); svc.shouldHoldDeliveryReceipt(J, undefined, 'a')
+  const f = join(dir, 'u1'); writeFileSync(f, 'pdfbytes')
+  const r = await svc.sendFile(J, f, { mime: 'application/pdf', name: '../../Report 1.pdf', caption: 'see' })
+  assert.equal(r.kind, 'document'); assert.equal(r.released, 1)
+  const sent = sock.sent.at(-1)[1]
+  assert.equal(sent.fileName, 'Report 1.pdf'); assert.equal(sent.mimetype, 'application/pdf'); assert.equal(sent.caption, 'see')
+  assert.equal(existsSync(f), false)
+  const m = svc.chat(J).messages.at(-1)
+  assert.equal(m.me, true); assert.match(m.media, /\.pdf$/)
+  const v = join(dir, 'u2'); writeFileSync(v, 'v')
+  assert.equal((await svc.sendFile(J, v, { mime: 'video/mp4', name: 'a.mp4' })).kind, 'video')
+  const i = join(dir, 'u3'); writeFileSync(i, 'i')
+  assert.equal((await svc.sendFile(J, i, { mime: 'image/jpeg', name: 'a.jpg' })).kind, 'image')
+  const a = join(dir, 'u4'); writeFileSync(a, 'a')
+  assert.equal((await svc.sendFile(J, a, { mime: 'audio/mpeg', name: 'a.mp3' })).kind, 'audio')
+  const e = join(dir, 'u5'); writeFileSync(e, '')
+  await assert.rejects(svc.sendFile(J, e, { mime: 'image/png' }), /file_size/)
+})
+
+test('API upload: raw body sent, bad chat and missing length rejected', async () => {
+  const { dir, svc, sock, incoming } = setup()
+  await svc.ingest(incoming(J, 'a', { conversation: 'hi' }), 'notify')
+  const api = await startApiServer({ dir, service: svc, port: 0, getStatus: () => ({ connected: true }) })
+  const base = `http://127.0.0.1:${api.port}`
+  const h = { 'x-token': api.token, 'x-jid': J, 'x-filename': encodeURIComponent('pic.jpg'), 'x-caption': encodeURIComponent('hi there'), 'content-type': 'image/jpeg', connection: 'close' }
+  try {
+    const ok = await fetch(base + '/api/send-file', { method: 'POST', headers: h, body: Buffer.from('jpgdata') })
+    assert.equal(ok.status, 200); assert.equal((await ok.json()).kind, 'image')
+    assert.equal(sock.sent.at(-1)[1].caption, 'hi there')
+    assert.equal((await fetch(base + '/api/send-file', { method: 'POST', headers: { ...h, 'x-jid': 'nope@s.whatsapp.net' }, body: 'x' })).status, 400)
+    assert.equal((await fetch(base + '/api/send-file', { method: 'POST', headers: { 'content-type': 'image/jpeg', 'x-jid': J, connection: 'close' }, body: 'x' })).status, 401)
   } finally { await api.close() }
 })

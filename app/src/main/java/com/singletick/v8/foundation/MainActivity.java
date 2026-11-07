@@ -285,7 +285,7 @@ public final class MainActivity extends Activity {
                 "traceReceivedIqResultCount", "traceLastInboundAgeSeconds", "traceLastPingSentAgeSeconds",
                 "companionRegRefreshSeen", "pairSuccessSeen",
                 "pairDeviceSeen", "traceErrorIqFrames", "qrPageViews", "qrRenderCount", "lastQrAgeSeconds"};
-            StringBuilder output = new StringBuilder(stalenessBanner() + "V8.22 safe connection diagnostics\n");
+            StringBuilder output = new StringBuilder(stalenessBanner() + "V8.24 safe connection diagnostics\n");
             for (String key : safeKeys) {
                 if (status.has(key)) output.append(key).append(": ")
                     .append(status.opt(key)).append('\n');
