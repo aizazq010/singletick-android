@@ -164,6 +164,7 @@ const heartbeatTimer = setInterval(() => {
   if (ended || stopRequested) return
   const suspendMs = runtimeHealth.tick()
   if (suspendMs > 0) pushEvent(`suspend_gap_${Math.round(suspendMs / 1000)}s`)
+  else { const lag = runtimeHealth.snapshot().eventLoopLastLagMs; if (lag >= 5000) pushEvent(`loop_stall_${Math.round(lag / 1000)}s`) }
   // Heartbeat report in EVERY state (V8.21 only did it while connected), so the
   // Android UI can tell a live engine from a dead one by the report's age.
   if (Date.now() - lastReportAt >= 15000) {
