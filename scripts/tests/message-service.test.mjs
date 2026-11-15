@@ -206,3 +206,26 @@ test('voice note is sent as ptt opus; calls are recorded once and notify', async
   assert.deepEqual(calls.map(m => m.text), ['Incoming voice call', 'Missed voice call'])
   assert.equal(events.filter(e => e.kind === 'call').length, 2)
 })
+
+test('API: aborted/missing media stream never throws an uncaught error', async () => {
+  const { dir, svc, incoming } = setup()
+  await svc.ingest(incoming(J, 'img', { imageMessage: { mimetype: 'image/jpeg' } }), 'notify')
+  const api = await startApiServer({ dir, service: svc, port: 0, getStatus: () => ({}) })
+  const base = `http://127.0.0.1:${api.port}`
+  let uncaught = null
+  const onErr = e => { uncaught = e }
+  process.once('uncaughtException', onErr)
+  try {
+    const file = svc.chat(J).messages[0].media
+    const { rmSync } = await import('node:fs')
+    for (let i = 0; i < 5; i++) {
+      const ctl = new AbortController()
+      const p = fetch(`${base}/media/${file}`, { headers: { 'x-token': api.token }, signal: ctl.signal }).catch(() => {})
+      ctl.abort(); await p
+    }
+    rmSync(join(dir, 'media', file))
+    assert.equal((await fetch(`${base}/media/${file}`, { headers: { 'x-token': api.token } })).status, 404)
+    await new Promise(r => setTimeout(r, 100))
+    assert.equal(uncaught, null)
+  } finally { process.off('uncaughtException', onErr); await api.close() }
+})

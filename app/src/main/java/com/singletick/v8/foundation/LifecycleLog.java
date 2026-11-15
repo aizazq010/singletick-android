@@ -147,6 +147,17 @@ final class LifecycleLog {
             Ev e = events.get(i);
             out.append(clock.format(new Date(e.wall))).append("  ").append(e.name).append('\n');
         }
+        out.append(tailFile(new File(dir, "crash-log.txt"), "\nANDROID CRASHES (newest last)\n", 1500));
+        out.append(tailFile(new File(dir, "engine-errors.jsonl"), "\nENGINE ERRORS (newest last)\n", 1200));
         return out.toString();
+    }
+
+    private static String tailFile(File file, String title, int maxChars) {
+        try {
+            if (!file.isFile() || file.length() == 0) return "";
+            String text = new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            if (text.length() > maxChars) text = "..." + text.substring(text.length() - maxChars);
+            return title + text;
+        } catch (Exception ignored) { return ""; }
     }
 }

@@ -85,6 +85,28 @@ function errorName(err) {
 }
 mkdirSync(root, {recursive:true})
 let socket = null
+// A stray exception/rejection anywhere (storage, media, HTTP) must not take the whole engine
+// down. Record only the error class and the first frame (never the message: it may hold user data).
+function recordEngineError(kind, err) {
+  try {
+    const frame = String(err?.stack || '').split('\n').find(l => /\bat\b/.test(l))?.trim().replace(/\(?(?:file:\/\/)?[^()\s]*\//g, '(') || ''
+    const file = join(root, 'engine-errors.jsonl')
+    try { if (statSync(file).size > 16384) writeFileSync(file, '') } catch {}
+    appendFileSync(file, JSON.stringify({ t: new Date().toISOString(), kind, name: errorName(err), at: frame.slice(0, 160) }) + '\n')
+    pushEvent(kind + '_' + errorName(err))
+  } catch {}
+}
+const errorTimes = []
+function onEngineError(kind, err) {
+  recordEngineError(kind, err)
+  const now = Date.now()
+  errorTimes.push(now)
+  while (errorTimes.length && now - errorTimes[0] > 60000) errorTimes.shift()
+  // An error storm means the engine is in a bad state: exit and let Android restart it clean.
+  if (errorTimes.length > 20) process.exit(1)
+}
+process.on('uncaughtException', err => onEngineError('uncaught', err))
+process.on('unhandledRejection', err => onEngineError('rejection', err))
 let messageService = null
 let apiServer = null
 // Message/HOLD layer is best-effort: it must never affect the connection.

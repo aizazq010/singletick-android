@@ -35,6 +35,15 @@ export function startApiServer({ dir, service, getStatus, port: preferredPort = 
     req.on('error', reject)
   })
 
+  // A stream 'error' with no listener is an uncaught exception that would kill the engine
+  // (file removed mid-read, client closed the connection, disk error).
+  const pipeFile = (stream, res) => {
+    stream.on('error', () => { try { res.destroy() } catch { } })
+    res.on('error', () => { try { stream.destroy() } catch { } })
+    res.on('close', () => { try { stream.destroy() } catch { } })
+    stream.pipe(res)
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://x')
@@ -73,10 +82,10 @@ export function startApiServer({ dir, service, getStatus, port: preferredPort = 
           const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
           if (start > end || start >= size) return send(res, 416, '', 'text/plain')
           res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 })
-          return createReadStream(file, { start, end }).pipe(res)
+          return pipeFile(createReadStream(file, { start, end }), res)
         }
         res.writeHead(200, { ...headers, 'content-length': size })
-        return createReadStream(file).pipe(res)
+        return pipeFile(createReadStream(file), res)
       }
       if (req.method === 'POST' && url.pathname === '/api/send-file') {
         // Raw binary body (no multipart). Metadata in custom headers, so a cross-site form cannot call it.
@@ -121,6 +130,7 @@ export function startApiServer({ dir, service, getStatus, port: preferredPort = 
     }
   })
 
+  server.on('clientError', (_err, socket) => { try { socket.destroy() } catch { } })
   return new Promise(resolve => {
     const listen = port => server.listen(port, '127.0.0.1')
     server.once('error', () => { server.removeAllListeners('listening'); server.once('listening', done); server.listen(0, '127.0.0.1') })

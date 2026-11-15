@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.webkit.JavascriptInterface;
 import android.provider.MediaStore;
 import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceError;
 import android.webkit.ValueCallback;
@@ -38,6 +39,7 @@ import org.json.JSONObject;
  */
 public class ChatsActivity extends Activity {
     private WebView web;
+    private FrameLayout rootView;
     private String base = "";
     private String token = "";
     private String openJid = "";
@@ -80,19 +82,26 @@ public class ChatsActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        web = new WebView(this);
-        web.setBackgroundColor(Color.BLACK);
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
-        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
-        setContentView(root);
+        rootView = new FrameLayout(this);
+        rootView.setBackgroundColor(Color.BLACK);
+        setContentView(rootView);
         // targetSdk 35 draws edge-to-edge: keep the page clear of the status/nav bars and the keyboard.
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
+        rootView.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                 insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
         });
-        root.requestApplyInsets();
+        rootView.requestApplyInsets();
+        makeWeb();
+        openJid = getIntent().getStringExtra("jid") == null ? "" : getIntent().getStringExtra("jid");
+        load();
+    }
+
+    /** Builds the chat WebView. Also used to rebuild it if Android kills the renderer (memory pressure). */
+    private void makeWeb() {
+        web = new WebView(this);
+        web.setBackgroundColor(Color.BLACK);
+        rootView.addView(web, new FrameLayout.LayoutParams(-1, -1));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setAllowFileAccess(false);
@@ -122,6 +131,17 @@ public class ChatsActivity extends Activity {
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) showOffline();
             }
+            // Without this, a renderer crash/kill takes the whole app down ("SingleTick keeps stopping").
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                LifecycleLog.add(dataDir(), detail.didCrash() ? "webview_renderer_crashed" : "webview_renderer_killed");
+                if (web != view || rootView == null || isFinishing()) return true;
+                rootView.removeView(view);
+                web = null;
+                try { view.destroy(); } catch (RuntimeException ignored) { }
+                makeWeb();
+                load();
+                return true;
+            }
         });
         web.addJavascriptInterface(new VoiceBridge(), "STAndroid"); // only our own 127.0.0.1 page is ever loaded here
         web.setWebChromeClient(new WebChromeClient() {
@@ -136,8 +156,6 @@ public class ChatsActivity extends Activity {
             }
         });
         web.setDownloadListener((url, ua, disposition, mime, length) -> saveDocument(url, mime));
-        openJid = getIntent().getStringExtra("jid") == null ? "" : getIntent().getStringExtra("jid");
-        load();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -170,7 +188,7 @@ public class ChatsActivity extends Activity {
         super.onResume();
         autoResume();
         if (web != null && (web.getUrl() == null || !web.getUrl().startsWith("http://127.0.0.1"))) {
-            web.postDelayed(this::load, 3000); // give a just-resumed engine time to publish api.json
+            web.postDelayed(() -> { if (web != null && !isFinishing()) load(); }, 3000); // let a just-resumed engine publish api.json
         }
     }
 
