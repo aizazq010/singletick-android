@@ -138,7 +138,7 @@ public final class WhatsAppLinkService extends Service {
             new Intent(this,WhatsAppLinkService.class).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this,CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(R.drawable.ic_stat_tick)
             .setContentTitle("SingleTick V8.23 · linked")
             .setContentText("Keeping the link alive. Tap Stop to end it.")
             .setOngoing(true)

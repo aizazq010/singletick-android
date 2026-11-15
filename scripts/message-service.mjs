@@ -107,6 +107,29 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
     return hold.holdMessage(remoteJid, id, now(), participant || undefined)
   }
 
+  // WhatsApp calls cannot be answered here (no WebRTC media), but they must not vanish:
+  // the official app is offline, so record + notify every offer / missed call.
+  async function recordCall(call) {
+    try {
+      const jid = call?.chatId || call?.from
+      if (!isUserChat(jid) || !call.id) return
+      const status = String(call.status || '')
+      const label = (call.isVideo ? 'video' : 'voice') + ' call'
+      const text = status === 'offer' ? 'Incoming ' + label : status === 'timeout' || status === 'reject' ? 'Missed ' + label : null
+      if (!text) return
+      const key = 'call:' + call.id + ':' + (status === 'offer' ? 'offer' : 'end')
+      const list = messages(jid)
+      if (list.some(x => x.id === key)) return
+      const t = call.date instanceof Date ? call.date.getTime() : now()
+      list.push({ id: key, me: false, t, kind: 'call', text, held: false })
+      const c = meta.chats[jid] ||= { lastTs: 0, preview: '', unread: 0 }
+      if (t >= c.lastTs) { c.lastTs = t; c.preview = '📞 ' + text }
+      c.unread = (c.unread || 0) + 1
+      scheduleSave(jid); saveMeta()
+      if (onIncoming && now() - t < 300000) onIncoming({ jid, name: nameOf(jid), text: '📞 ' + text, kind: 'call', t })
+    } catch { }
+  }
+
   async function ingest(msg, type) {
     try {
       const key = msg?.key
@@ -120,9 +143,9 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
       if (list.some(x => x.id === key.id)) return // dedupe (history replays, retries)
       const t = (Number(msg.messageTimestamp) || Math.floor(now() / 1000)) * 1000
       const fromMe = !!key.fromMe
-      if (!fromMe && !isGroupJid(jid) && msg.pushName) { learnName(jid, msg.pushName); }
+      if (!fromMe && msg.pushName) learnName(isGroupJid(jid) ? key.participant : jid, msg.pushName)
       const rec = { id: key.id, me: fromMe, t, kind: d.kind, text: String(d.text || '').slice(0, MAX_TEXT),
-        from: key.participant || undefined, fromName: isGroupJid(jid) && !fromMe ? (msg.pushName || undefined) : undefined,
+        from: key.participant || undefined, fromName: isGroupJid(jid) && !fromMe ? (msg.pushName || meta.contacts[key.participant] || (key.participant ? phoneLabel(key.participant) : undefined)) : undefined,
         mime: d.mime, name: d.name, media: null, held: !fromMe && hold.pendingEntries(jid).some(p => p.id === key.id) }
       list.push(rec)
       if (list.length > MAX_MSGS_PER_CHAT) list.splice(0, list.length - MAX_MSGS_PER_CHAT)
@@ -169,6 +192,7 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   function attach(sock) {
     sock.ev.on('messages.upsert', ({ messages: batch, type }) => { for (const m of batch || []) ingest(m, type) })
     const names = list => { for (const c of list || []) learnName(c.id, c.name || c.notify || c.verifiedName); saveMeta() }
+    sock.ev.on('call', calls => { for (const c of calls || []) recordCall(c) })
     sock.ev.on('contacts.upsert', names)
     sock.ev.on('contacts.update', names)
   }
@@ -214,16 +238,18 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   }
   const MAX_UPLOAD = 64 * 1024 * 1024
   // tmpPath: an uploaded file inside dir (ownership passes to this function).
-  async function sendFile(jid, tmpPath, { mime, name, caption } = {}) {
+  async function sendFile(jid, tmpPath, { mime, name, caption, voice } = {}) {
     try {
       const type = String(mime || 'application/octet-stream').split(';')[0].toLowerCase().slice(0, 100)
       const fileName = basename(String(name || 'file')).replace(/[^\w.\- ()]/g, '_').slice(0, 120) || 'file'
       const text = String(caption || '').slice(0, 1000) || undefined
       const size = statSync(tmpPath).size
       if (!size || size > MAX_UPLOAD) throw new Error('file_size')
-      const kind = /^image\/(jpeg|png|webp)$/.test(type) ? 'image' : type.startsWith('video/') ? 'video' : type.startsWith('audio/') ? 'audio' : 'document'
+      const isVoice = !!voice && type.startsWith('audio/')
+      const kind = isVoice ? 'voice' : /^image\/(jpeg|png|webp)$/.test(type) ? 'image' : type.startsWith('video/') ? 'video' : type.startsWith('audio/') ? 'audio' : 'document'
       const content = kind === 'image' ? { image: { url: tmpPath }, caption: text }
         : kind === 'video' ? { video: { url: tmpPath }, caption: text, mimetype: type }
+        : kind === 'voice' ? { audio: { url: tmpPath }, mimetype: 'audio/ogg; codecs=opus', ptt: true }
         : kind === 'audio' ? { audio: { url: tmpPath }, mimetype: type }
         : { document: { url: tmpPath }, mimetype: type, fileName, caption: text }
       const sock = requireSock()
@@ -288,7 +314,7 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   }
 
   return {
-    attach, shouldHoldDeliveryReceipt, ingest, flush, photo, release, reply, sendFile, MAX_UPLOAD, markRead, runCommand, hold,
+    attach, shouldHoldDeliveryReceipt, recordCall, ingest, flush, photo, release, reply, sendFile, MAX_UPLOAD, markRead, runCommand, hold,
     chats: sortedChats,
     chat: (jid, limit = 100) => ({ jid, name: nameOf(jid), group: isGroupJid(jid), mode: hold.modeOf(jid), pending: hold.pendingCount(jid),
       messages: messages(jid).slice(-Math.min(300, limit)) }),

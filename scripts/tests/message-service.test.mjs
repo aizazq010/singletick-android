@@ -186,3 +186,23 @@ test('API upload: raw body sent, bad chat and missing length rejected', async ()
     assert.equal((await fetch(base + '/api/send-file', { method: 'POST', headers: { 'content-type': 'image/jpeg', 'x-jid': J, connection: 'close' }, body: 'x' })).status, 401)
   } finally { await api.close() }
 })
+
+test('voice note is sent as ptt opus; calls are recorded once and notify', async () => {
+  const events = []
+  const { dir, sock } = setup()
+  const svc = createMessageService({ dir, getSocket: () => sock, onIncoming: e => events.push(e), now: () => 1700000100000 })
+  const { writeFileSync } = await import('node:fs')
+  await svc.ingest({ key: { remoteJid: J, id: 'a', fromMe: false }, message: { conversation: 'hi' }, messageTimestamp: 1700000090 }, 'notify')
+  const f = join(dir, 'v1'); writeFileSync(f, 'oggbytes')
+  const r = await svc.sendFile(J, f, { mime: 'audio/ogg; codecs=opus', name: 'voice.ogg', voice: true })
+  assert.equal(r.kind, 'voice')
+  assert.deepEqual([sock.sent.at(-1)[1].ptt, sock.sent.at(-1)[1].mimetype], [true, 'audio/ogg; codecs=opus'])
+  const d = new Date(1700000095000)
+  await svc.recordCall({ chatId: J, id: 'c1', status: 'offer', isVideo: false, date: d })
+  await svc.recordCall({ chatId: J, id: 'c1', status: 'offer', isVideo: false, date: d })
+  await svc.recordCall({ chatId: J, id: 'c1', status: 'timeout', isVideo: false, date: d })
+  await svc.recordCall({ chatId: J, id: 'c1', status: 'timeout', isVideo: false, date: d })
+  const calls = svc.chat(J).messages.filter(m => m.kind === 'call')
+  assert.deepEqual(calls.map(m => m.text), ['Incoming voice call', 'Missed voice call'])
+  assert.equal(events.filter(e => e.kind === 'call').length, 2)
+})

@@ -94,7 +94,7 @@ export function startApiServer({ dir, service, getStatus, port: preferredPort = 
         }).catch(e => { try { unlinkSync(tmp) } catch { } throw e })
         const dec = v => { try { return decodeURIComponent(String(v || '')) } catch { return '' } }
         return send(res, 200, await service.sendFile(jid, tmp, {
-          mime: req.headers['content-type'], name: dec(req.headers['x-filename']), caption: dec(req.headers['x-caption']) }))
+          mime: req.headers['content-type'], name: dec(req.headers['x-filename']), caption: dec(req.headers['x-caption']), voice: req.headers['x-voice'] === '1' }))
       }
       if (req.method === 'POST') {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return send(res, 415, { error: 'json_only' })

@@ -96,7 +96,7 @@ final class MessageNotifier {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String body = sender.isEmpty() ? text : sender + ": " + text;
         Notification note = new Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_stat_tick)
             .setContentTitle(name)
             .setContentText(body)
             .setStyle(new Notification.BigTextStyle().bigText(body))
