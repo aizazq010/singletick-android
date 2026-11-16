@@ -114,20 +114,35 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
       const jid = call?.chatId || call?.from
       if (!isUserChat(jid) || !call.id) return
       const status = String(call.status || '')
+      const t = call.date instanceof Date && Number.isFinite(call.date.getTime()) ? call.date.getTime() : now()
       const label = (call.isVideo ? 'video' : 'voice') + ' call'
+      // Ring only for a live, fresh offer (not one replayed after a reconnect).
+      if (status === 'offer' && onIncoming && !call.offline && now() - t < 45000) {
+        try { onIncoming({ jid, name: nameOf(jid), text: 'Incoming ' + label, kind: 'call', t, call: { id: call.id, from: call.from || jid, video: !!call.isVideo, phase: 'ring' } }) } catch { }
+      }
+      // Any outcome (missed, declined, answered on another device, hung up) stops the ringing.
+      if (['timeout', 'reject', 'accept', 'terminate'].includes(status) && onIncoming) {
+        try { onIncoming({ jid, name: nameOf(jid), text: '', kind: 'call', t, call: { id: call.id, phase: 'end' } }) } catch { }
+      }
       const text = status === 'offer' ? 'Incoming ' + label : status === 'timeout' || status === 'reject' ? 'Missed ' + label : null
       if (!text) return
       const key = 'call:' + call.id + ':' + (status === 'offer' ? 'offer' : 'end')
       const list = messages(jid)
       if (list.some(x => x.id === key)) return
-      const t = call.date instanceof Date ? call.date.getTime() : now()
       list.push({ id: key, me: false, t, kind: 'call', text, held: false })
       const c = meta.chats[jid] ||= { lastTs: 0, preview: '', unread: 0 }
       if (t >= c.lastTs) { c.lastTs = t; c.preview = '📞 ' + text }
       c.unread = (c.unread || 0) + 1
       scheduleSave(jid); saveMeta()
-      if (onIncoming && now() - t < 300000) onIncoming({ jid, name: nameOf(jid), text: '📞 ' + text, kind: 'call', t })
+      // The "Missed call" line is an ordinary notification; the offer itself is the ring above.
+      if (status !== 'offer' && onIncoming && now() - t < 300000) {
+        try { onIncoming({ jid, name: nameOf(jid), text: '📞 ' + text, kind: 'call', t }) } catch { }
+      }
     } catch { }
+  }
+  async function rejectCall(callId, from) {
+    if (typeof callId !== 'string' || typeof from !== 'string' || callId.length > 64 || from.length > 128) throw new Error('bad_request')
+    await requireSock().rejectCall(callId, from)
   }
 
   async function ingest(msg, type) {
@@ -327,7 +342,7 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   }
 
   return {
-    attach, shouldHoldDeliveryReceipt, recordCall, ingest, flush, photo, release, reply, sendFile, sendVoicePcm, MAX_UPLOAD, markRead, runCommand, hold,
+    attach, shouldHoldDeliveryReceipt, recordCall, rejectCall, ingest, flush, photo, release, reply, sendFile, sendVoicePcm, MAX_UPLOAD, markRead, runCommand, hold,
     chats: sortedChats,
     chat: (jid, limit = 100) => ({ jid, name: nameOf(jid), group: isGroupJid(jid), mode: hold.modeOf(jid), pending: hold.pendingCount(jid),
       messages: messages(jid).slice(-Math.min(300, limit)) }),

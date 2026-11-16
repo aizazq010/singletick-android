@@ -123,7 +123,11 @@ async function startMessageLayer() {
       onIncoming: n => {
         const file = join(root, 'notifications.jsonl')
         try { if (existsSync(file) && statSync(file).size > 262144) writeFileSync(file, '') } catch {}
-        appendFileSync(file, JSON.stringify({ j: n.jid, n: n.name, s: n.sender || '', x: String(n.text).slice(0, 200), t: n.t }) + '\n')
+        const base = { j: n.jid, n: n.name, s: n.sender || '', x: String(n.text).slice(0, 200), t: n.t }
+        // k: message (default) | call (ring) | callend (stop ringing). ci/cf let Android decline the call.
+        const line = n.call?.phase === 'ring' ? { ...base, k: 'call', ci: n.call.id, cf: n.call.from, v: n.call.video ? 1 : 0 }
+          : n.call?.phase === 'end' ? { ...base, k: 'callend', ci: n.call.id } : base
+        appendFileSync(file, JSON.stringify(line) + '\n')
       },
       downloadMedia: msg => downloadMediaMessage(msg, 'buffer', {}),
       fetchBuffer: url => new Promise((resolve, reject) => {

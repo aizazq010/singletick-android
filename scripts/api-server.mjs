@@ -122,13 +122,14 @@ export function startApiServer({ dir, service, getStatus, port: preferredPort = 
           case '/api/reply':
             if (!service.hasChat(body.jid)) return send(res, 400, { error: 'bad_request' })
             return send(res, 200, await service.reply(body.jid, body.text))
+          case '/api/call-reject': await service.rejectCall(body.id, body.from); return send(res, 200, { ok: true })
           case '/api/command': return send(res, 200, { output: await service.runCommand(String(body.text || '')) })
           default: return send(res, 404, { error: 'not_found' })
         }
       }
       send(res, 404, { error: 'not_found' })
     } catch (e) {
-      const known = ['not_connected', 'empty', 'too_big', 'bad_json', 'file_size', 'voice_unavailable'].includes(e?.message)
+      const known = ['not_connected', 'empty', 'too_big', 'bad_json', 'file_size', 'voice_unavailable', 'bad_request'].includes(e?.message)
       send(res, known ? 409 : 500, { error: known ? e.message : 'internal' })
     }
   })

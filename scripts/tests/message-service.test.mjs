@@ -204,7 +204,27 @@ test('voice note is sent as ptt opus; calls are recorded once and notify', async
   await svc.recordCall({ chatId: J, id: 'c1', status: 'timeout', isVideo: false, date: d })
   const calls = svc.chat(J).messages.filter(m => m.kind === 'call')
   assert.deepEqual(calls.map(m => m.text), ['Incoming voice call', 'Missed voice call'])
-  assert.equal(events.filter(e => e.kind === 'call').length, 2)
+  const plain = events.filter(e => e.kind === 'call' && !e.call)
+  assert.equal(plain.length, 1) // only the "Missed" line is an ordinary notification
+  const phases = new Set(events.filter(e => e.call).map(e => e.call.phase))
+  assert.deepEqual([...phases].sort(), ['end', 'ring'])
+})
+
+test('calls: ring only for a fresh live offer; any outcome ends it; decline reaches the socket', async () => {
+  const events = []
+  const { dir, sock } = setup()
+  sock.rejectCall = async (...a) => { sock.rejected = a }
+  const svc = createMessageService({ dir, getSocket: () => sock, onIncoming: e => events.push(e), now: () => 1700000100000 })
+  const fresh = new Date(1700000095000)
+  await svc.recordCall({ chatId: J, from: J, id: 'k1', status: 'offer', isVideo: true, date: fresh })
+  await svc.recordCall({ chatId: J, from: J, id: 'k2', status: 'offer', date: new Date(1700000000000) }) // 100 s old
+  await svc.recordCall({ chatId: J, from: J, id: 'k3', status: 'offer', offline: true, date: fresh })   // replayed
+  assert.deepEqual(events.filter(e => e.call?.phase === 'ring').map(e => [e.call.id, e.call.video]), [['k1', true]])
+  await svc.recordCall({ chatId: J, from: J, id: 'k1', status: 'accept', date: fresh })
+  assert.ok(events.some(e => e.call?.phase === 'end' && e.call.id === 'k1'))
+  await svc.rejectCall('k1', J)
+  assert.deepEqual(sock.rejected, ['k1', J])
+  await assert.rejects(svc.rejectCall('x'.repeat(100), J), /bad_request/)
 })
 
 test('API: aborted/missing media stream never throws an uncaught error', async () => {
