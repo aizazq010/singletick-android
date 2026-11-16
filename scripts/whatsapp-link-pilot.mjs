@@ -116,6 +116,10 @@ async function startMessageLayer() {
       dir: root,
       getSocket: () => (milestone === 'connected' ? socket : null),
       // Android posts a notification for each line (app-private file; Java tracks its own offset).
+      encodeVoice: async pcm => {
+        const { encodeOggOpus, loadOpusScript } = await import('./voice-encoder.mjs')
+        return encodeOggOpus(pcm, { OpusScript: await loadOpusScript() })
+      },
       onIncoming: n => {
         const file = join(root, 'notifications.jsonl')
         try { if (existsSync(file) && statSync(file).size > 262144) writeFileSync(file, '') } catch {}

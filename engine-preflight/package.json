@@ -6,6 +6,7 @@
   "description": "One-time official upstream v7 QR pairing-event comparison on Android; no user credentials in build",
   "dependencies": {
     "@whiskeysockets/baileys": "7.0.0-rc14",
+    "opusscript": "0.1.1",
     "pino": "9.5.0",
     "qrcode": "1.5.4"
   }

@@ -102,6 +102,9 @@ export function startApiServer({ dir, service, getStatus, port: preferredPort = 
           req.pipe(out); out.on('finish', resolve); out.on('error', reject); req.on('error', reject)
         }).catch(e => { try { unlinkSync(tmp) } catch { } throw e })
         const dec = v => { try { return decodeURIComponent(String(v || '')) } catch { return '' } }
+        if (req.headers['x-voice'] === '1' && String(req.headers['content-type']).startsWith('audio/pcm')) {
+          return send(res, 200, await service.sendVoicePcm(jid, tmp))
+        }
         return send(res, 200, await service.sendFile(jid, tmp, {
           mime: req.headers['content-type'], name: dec(req.headers['x-filename']), caption: dec(req.headers['x-caption']), voice: req.headers['x-voice'] === '1' }))
       }
@@ -125,7 +128,7 @@ export function startApiServer({ dir, service, getStatus, port: preferredPort = 
       }
       send(res, 404, { error: 'not_found' })
     } catch (e) {
-      const known = ['not_connected', 'empty', 'too_big', 'bad_json', 'file_size'].includes(e?.message)
+      const known = ['not_connected', 'empty', 'too_big', 'bad_json', 'file_size', 'voice_unavailable'].includes(e?.message)
       send(res, known ? 409 : 500, { error: known ? e.message : 'internal' })
     }
   })

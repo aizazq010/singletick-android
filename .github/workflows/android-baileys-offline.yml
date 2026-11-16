@@ -77,6 +77,7 @@ jobs:
           node --test scripts/tests/pilot-recovery.test.mjs
           node --test scripts/tests/hold-engine.test.mjs
           node --test scripts/tests/message-service.test.mjs
+          node --test scripts/tests/voice-encoder.test.mjs
           node --check scripts/safe-pairing-trace.mjs
           node --check scripts/runtime-health.mjs
           node --check scripts/engine-compat-check.mjs

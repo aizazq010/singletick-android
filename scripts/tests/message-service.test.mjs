@@ -229,3 +229,20 @@ test('API: aborted/missing media stream never throws an uncaught error', async (
     assert.equal(uncaught, null)
   } finally { process.off('uncaughtException', onErr); await api.close() }
 })
+
+test('voice PCM from the app is encoded to Ogg/Opus and sent as a voice note', async () => {
+  const { dir, sock, incoming } = setup()
+  const { writeFileSync, existsSync, readFileSync } = await import('node:fs')
+  const svc = createMessageService({ dir, getSocket: () => sock,
+    encodeVoice: async pcm => ({ ogg: Buffer.concat([Buffer.from('OggS'), pcm.subarray(0, 8)]), seconds: 3 }) })
+  await svc.ingest(incoming(J, 'a', { conversation: 'hi' }), 'notify')
+  const pcm = join(dir, 'rec.pcm'); writeFileSync(pcm, Buffer.alloc(96000))
+  const r = await svc.sendVoicePcm(J, pcm)
+  assert.equal(r.kind, 'voice')
+  const sent = sock.sent.at(-1)[1]
+  assert.deepEqual([sent.ptt, sent.seconds, sent.mimetype], [true, 3, 'audio/ogg; codecs=opus'])
+  assert.equal(existsSync(pcm), false); assert.equal(existsSync(pcm + '.ogg'), false)
+  const noEnc = createMessageService({ dir, getSocket: () => sock })
+  const p2 = join(dir, 'rec2.pcm'); writeFileSync(p2, Buffer.alloc(96000))
+  await assert.rejects(noEnc.sendVoicePcm(J, p2), /voice_unavailable/)
+})

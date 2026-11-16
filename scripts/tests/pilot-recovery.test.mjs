@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PILOT_FILES = ['whatsapp-link-pilot.mjs', 'link-policy.mjs', 'wa-web-version.mjs',
-  'qr-display.mjs', 'safe-pairing-trace.mjs', 'runtime-health.mjs', 'hold-engine.mjs', 'message-service.mjs', 'api-server.mjs']
+  'qr-display.mjs', 'safe-pairing-trace.mjs', 'runtime-health.mjs', 'hold-engine.mjs', 'message-service.mjs', 'api-server.mjs', 'voice-encoder.mjs']
 
 function stubPackage(root, name, source) {
   const dir = join(root, 'node_modules', ...name.split('/'))

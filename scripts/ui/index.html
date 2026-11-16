@@ -228,7 +228,7 @@ const fmtDur=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
 function showRec(on){recording=on;$('bar').classList.toggle('hidden',on);$('rec').classList.toggle('hidden',!on);clearInterval(recTimer)
 if(on){recStart=Date.now();$('rtime').textContent='0:00';recTimer=setInterval(()=>{const s=Math.round((Date.now()-recStart)/1000);$('rtime').textContent=fmtDur(s);if(s>=300)finishVoice(true)},500)}}
 function startVoice(){if(!window.STAndroid){toast('Voice notes work inside the SingleTick app.');return}
-const r=window.STAndroid.start();if(r==='ok')showRec(true);else if(r==='perm')toast('Allow microphone access, then tap the mic again.');else if(r==='unsupported')toast('Voice notes need Android 10 or newer.');else toast('Could not start recording.')}
+const r=window.STAndroid.start();if(r==='ok')showRec(true);else if(r==='perm')toast('Allow microphone access, then tap the mic again.');else toast('Could not start recording.')}
 window.__voicePerm=ok=>toast(ok?'Microphone allowed. Tap the mic to record.':'Microphone permission denied.')
 function finishVoice(send){if(!recording)return;const r=window.STAndroid.stop(cur,!!send);showRec(false)
 if(!send)return;if(r==='sending'){busy=true;toast('Sending voice note…')}else if(r==='short')toast('Too short. Hold the thought a little longer.')}

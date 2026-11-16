@@ -52,7 +52,7 @@ export const isGroupJid = jid => typeof jid === 'string' && jid.endsWith('@g.us'
 const isUserChat = jid => typeof jid === 'string' && (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid') || isGroupJid(jid))
 const phoneLabel = jid => '+' + String(jid).split('@')[0].split(':')[0]
 
-export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffer, onIncoming, now = () => Date.now() }) {
+export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffer, onIncoming, encodeVoice, now = () => Date.now() }) {
   mkdirSync(join(dir, 'msgs'), { recursive: true })
   mkdirSync(join(dir, 'media'), { recursive: true })
   mkdirSync(join(dir, 'photos'), { recursive: true })
@@ -238,7 +238,7 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   }
   const MAX_UPLOAD = 64 * 1024 * 1024
   // tmpPath: an uploaded file inside dir (ownership passes to this function).
-  async function sendFile(jid, tmpPath, { mime, name, caption, voice } = {}) {
+  async function sendFile(jid, tmpPath, { mime, name, caption, voice, seconds } = {}) {
     try {
       const type = String(mime || 'application/octet-stream').split(';')[0].toLowerCase().slice(0, 100)
       const fileName = basename(String(name || 'file')).replace(/[^\w.\- ()]/g, '_').slice(0, 120) || 'file'
@@ -249,7 +249,7 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
       const kind = isVoice ? 'voice' : /^image\/(jpeg|png|webp)$/.test(type) ? 'image' : type.startsWith('video/') ? 'video' : type.startsWith('audio/') ? 'audio' : 'document'
       const content = kind === 'image' ? { image: { url: tmpPath }, caption: text }
         : kind === 'video' ? { video: { url: tmpPath }, caption: text, mimetype: type }
-        : kind === 'voice' ? { audio: { url: tmpPath }, mimetype: 'audio/ogg; codecs=opus', ptt: true }
+        : kind === 'voice' ? { audio: { url: tmpPath }, mimetype: 'audio/ogg; codecs=opus', ptt: true, ...(seconds ? { seconds } : {}) }
         : kind === 'audio' ? { audio: { url: tmpPath }, mimetype: type }
         : { document: { url: tmpPath }, mimetype: type, fileName, caption: text }
       const sock = requireSock()
@@ -265,6 +265,19 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
       scheduleSave(jid); saveMeta()
       return { kind, released: rel.sent, releaseOk: rel.ok }
     } finally { try { unlinkSync(tmpPath) } catch { } }
+  }
+  // Raw 48 kHz mono PCM16 from the app -> Ogg/Opus voice note.
+  async function sendVoicePcm(jid, pcmPath) {
+    const oggPath = pcmPath + '.ogg'
+    try {
+      if (!encodeVoice) throw new Error('voice_unavailable')
+      const { ogg, seconds } = await encodeVoice(readFileSync(pcmPath))
+      writeFileSync(oggPath, ogg)
+      return await sendFile(jid, oggPath, { mime: 'audio/ogg; codecs=opus', name: 'voice.ogg', voice: true, seconds })
+    } finally {
+      try { unlinkSync(pcmPath) } catch { }
+      try { unlinkSync(oggPath) } catch { }
+    }
   }
   function markRead(jid) { if (meta.chats[jid]) { meta.chats[jid].unread = 0; saveMeta() } }
 
@@ -314,7 +327,7 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   }
 
   return {
-    attach, shouldHoldDeliveryReceipt, recordCall, ingest, flush, photo, release, reply, sendFile, MAX_UPLOAD, markRead, runCommand, hold,
+    attach, shouldHoldDeliveryReceipt, recordCall, ingest, flush, photo, release, reply, sendFile, sendVoicePcm, MAX_UPLOAD, markRead, runCommand, hold,
     chats: sortedChats,
     chat: (jid, limit = 100) => ({ jid, name: nameOf(jid), group: isGroupJid(jid), mode: hold.modeOf(jid), pending: hold.pendingCount(jid),
       messages: messages(jid).slice(-Math.min(300, limit)) }),

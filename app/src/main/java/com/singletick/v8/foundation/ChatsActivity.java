@@ -8,6 +8,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.os.Bundle;
 import android.webkit.JavascriptInterface;
@@ -46,7 +48,10 @@ public class ChatsActivity extends Activity {
     private ValueCallback<Uri[]> chooser;
     private static final int PICK = 41;
     private static final int MIC = 42;
-    private MediaRecorder recorder;
+    private static final int RATE = 48000;
+    private AudioRecord audio;
+    private Thread recThread;
+    private volatile boolean recActive;
     private File voiceFile;
     private long voiceStartedAt;
 
@@ -225,30 +230,44 @@ public class ChatsActivity extends Activity {
         }, "singletick-save-doc").start();
     }
 
-    /** Voice notes: Android's own Opus-in-Ogg encoder, which WhatsApp accepts as a push-to-talk note. */
+    /**
+     * Voice notes: records raw 48 kHz mono PCM and lets the engine encode it to Ogg/Opus with libopus.
+     * (Android's built-in Opus recorder produced files WhatsApp could not play.)
+     */
     private final class VoiceBridge {
         @JavascriptInterface public synchronized String start() {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "unsupported";
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MIC));
                 return "perm";
             }
-            if (recorder != null) return "busy";
+            if (audio != null) return "busy";
             try {
-                voiceFile = new File(getCacheDir(), "voice-" + System.currentTimeMillis() + ".ogg");
-                MediaRecorder r = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(ChatsActivity.this) : new MediaRecorder();
-                r.setAudioSource(MediaRecorder.AudioSource.MIC);
-                r.setOutputFormat(MediaRecorder.OutputFormat.OGG);
-                r.setAudioEncoder(MediaRecorder.AudioEncoder.OPUS);
-                r.setAudioChannels(1);
-                r.setAudioSamplingRate(48000);
-                r.setAudioEncodingBitRate(32000);
-                r.setMaxDuration(5 * 60 * 1000);
-                r.setOutputFile(voiceFile.getAbsolutePath());
-                r.prepare();
-                r.start();
-                recorder = r;
+                int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                if (min <= 0) return "error";
+                int size = Math.max(min * 2, RATE / 5 * 2);
+                AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.MIC, RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size);
+                if (r.getState() != AudioRecord.STATE_INITIALIZED) { r.release(); return "error"; }
+                final File file = new File(getCacheDir(), "voice-" + System.currentTimeMillis() + ".pcm");
+                voiceFile = file;
+                audio = r;
+                recActive = true;
                 voiceStartedAt = System.currentTimeMillis();
+                r.startRecording();
+                recThread = new Thread(() -> {
+                    byte[] buf = new byte[size];
+                    long limit = 5L * 60 * RATE * 2;
+                    long written = 0;
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+                        while (recActive && written < limit) {
+                            int n = r.read(buf, 0, buf.length);
+                            if (n <= 0) break;
+                            out.write(buf, 0, n);
+                            written += n;
+                        }
+                    } catch (Exception ignored) { }
+                }, "singletick-voice-rec");
+                recThread.start();
                 return "ok";
             } catch (Exception e) {
                 discardRecording();
@@ -256,14 +275,11 @@ public class ChatsActivity extends Activity {
             }
         }
         @JavascriptInterface public synchronized String stop(String jid, boolean send) {
-            if (recorder == null) return "idle";
+            if (audio == null) return "idle";
             File file = voiceFile;
             long ms = System.currentTimeMillis() - voiceStartedAt;
-            boolean ok = true;
-            try { recorder.stop(); } catch (RuntimeException tooShort) { ok = false; }
-            try { recorder.release(); } catch (RuntimeException ignored) { }
-            recorder = null; voiceFile = null;
-            if (!send || !ok || ms < 800 || file == null || file.length() == 0) {
+            finishRecording();
+            if (!send || ms < 800 || file == null || file.length() < RATE * 2 / 2) {
                 if (file != null) //noinspection ResultOfMethodCallIgnored
                     file.delete();
                 return send ? "short" : "cancelled";
@@ -273,12 +289,21 @@ public class ChatsActivity extends Activity {
         }
     }
 
-    private void discardRecording() {
-        try { if (recorder != null) { try { recorder.stop(); } catch (RuntimeException ignored) { } recorder.release(); } } catch (RuntimeException ignored) { }
-        recorder = null;
-        if (voiceFile != null) //noinspection ResultOfMethodCallIgnored
-            voiceFile.delete();
+    private void finishRecording() {
+        recActive = false;
+        try { if (recThread != null) recThread.join(1500); } catch (InterruptedException ignored) { }
+        recThread = null;
+        try { if (audio != null) audio.stop(); } catch (RuntimeException ignored) { }
+        try { if (audio != null) audio.release(); } catch (RuntimeException ignored) { }
+        audio = null;
         voiceFile = null;
+    }
+
+    private synchronized void discardRecording() {
+        File file = voiceFile;
+        finishRecording();
+        if (file != null) //noinspection ResultOfMethodCallIgnored
+            file.delete();
     }
 
     private void uploadVoice(String jid, File file) {
@@ -291,9 +316,9 @@ public class ChatsActivity extends Activity {
                 c.setConnectTimeout(5000); c.setReadTimeout(60000);
                 c.setRequestProperty("x-token", token);
                 c.setRequestProperty("x-jid", jid);
-                c.setRequestProperty("x-filename", "voice.ogg");
+                c.setRequestProperty("x-filename", "voice.pcm");
                 c.setRequestProperty("x-voice", "1");
-                c.setRequestProperty("content-type", "audio/ogg; codecs=opus");
+                c.setRequestProperty("content-type", "audio/pcm");
                 c.setFixedLengthStreamingMode(file.length());
                 try (java.io.FileInputStream in = new java.io.FileInputStream(file); OutputStream out = c.getOutputStream()) {
                     byte[] buf = new byte[16384]; int n;
