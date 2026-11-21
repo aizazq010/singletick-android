@@ -8,8 +8,8 @@ android {
         applicationId 'com.singletick.app'
         minSdk 26
         targetSdk 35
-        versionCode 30
-        versionName '0.8.28-hold'
+        versionCode 31
+        versionName '0.8.29-hold'
     }
     // Fixed key (same on every CI run and every developer machine) so a newer build
     // installs OVER the old one and keeps app-private auth_info. Experimental sideload

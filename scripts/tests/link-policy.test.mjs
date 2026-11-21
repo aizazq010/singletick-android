@@ -52,11 +52,16 @@ test('transient recovery never terminates: backoff rises and is capped at 60 s',
  assert.equal(RECOVERY_BACKOFF_MS.at(-1),60000)
 })
 test('recovery is refused for unpaired, logged-out, replaced, bad-session and invalid input',()=>{
- for(const [code,paired,failures] of [[408,false,0],[428,false,0],[401,true,0],[403,true,0],[411,true,0],[440,true,0],[500,true,0],[515,true,0],[428,true,-1],[428,true,1.5],[428,'yes',0]]) {
+ for(const [code,paired,failures] of [[408,false,0],[428,false,0],[401,true,0],[403,true,0],[411,true,0],[515,true,0],[500,true,6],[440,true,99],[428,true,-1],[428,true,1.5],[428,'yes',0]]) {
    assert.equal(transientRecoveryDelayMs(code,paired,failures),null,String([code,paired,failures]))
  }
  assert.equal(isTransientClose(401),false)
  assert.equal(isTransientClose(440),false)
+ assert.deepEqual([0,1,2,3,4,5,6].map(n=>transientRecoveryDelayMs(500,true,n)),[5000,10000,30000,60000,60000,60000,null])
+ assert.equal(transientRecoveryDelayMs(440,true,0),5000)
+ assert.equal(transientRecoveryDelayMs(500,false,0),null)
+ assert.equal(transientRecoveryDelayMs(777,true,0),5000)
+ assert.equal(safeReason(500),'server_error_or_bad_session')
 })
 test('a stable connection resets the failure streak; short ones do not',()=>{
  assert.equal(STABLE_CONNECTION_SECONDS,300)

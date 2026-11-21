@@ -140,3 +140,32 @@ test('the report keeps refreshing while NOT connected, so a dead engine is disti
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a server-side 500 is recovered from (regression: it killed the engine for 26 h)', async () => {
+  const root = makeWorkdir()
+  const { child, exited } = runPilot(root, { FAKE_CLOSES: '3', FAKE_CODE: '500' })
+  try {
+    const ok = await until(() => socketCount(root) >= 4 && readReport(root)?.phase === 'connected', 40000, root)
+    const report = readReport(root)
+    assert.ok(ok, `did not recover from 500: phase=${report?.phase} sockets=${socketCount(root)}`)
+    assert.equal(report.lastDisconnectStatus, 500)
+    assert.ok(existsSync(join(root, 'autostart')), 'autostart must survive a 500')
+    writeFileSync(join(root, 'stop-request'), '1')
+    assert.equal(await exited, 0)
+  } finally { child.kill('SIGKILL'); rmSync(root, { recursive: true, force: true }) }
+})
+
+test('a session that fails with 500 on every start gives up after the streak limit', async () => {
+  const root = makeWorkdir()
+  const { child, exited } = runPilot(root, { FAKE_CLOSES: '99', FAKE_CODE: '500' })
+  try {
+    // Network hints (as Android sends) shorten each backoff to 5 s so the streak plays out quickly.
+    assert.ok(await until(() => readReport(root)?.phase === 'disconnected', 80000, root), 'never gave up')
+    assert.equal(await Promise.race([exited, sleep(10000).then(() => 'timeout')]), 0)
+    const report = readReport(root)
+    assert.equal(report.phase, 'disconnected')
+    assert.equal(report.closeCode, 500)
+    assert.equal(socketCount(root), 7) // first attempt + 6 retries
+    assert.equal(existsSync(join(root, 'autostart')), false)
+  } finally { child.kill('SIGKILL'); rmSync(root, { recursive: true, force: true }) }
+})
