@@ -124,6 +124,7 @@ a{color:var(--link)}
     <div class="seg" id="seg"><button data-m="normal">Normal</button><button data-m="hold">Hold</button></div>
     <div class="info" id="holdtxt"></div>
     <button id="rel" class="hidden">Release</button>
+    <button id="blk" class="hidden">Block</button>
   </div>
   <div id="msgs"></div>
   <div class="bar" id="bar">
@@ -161,7 +162,7 @@ const b=$('banner');if(!s.connected){b.textContent='Engine not connected ('+(s.p
 const keep={all:()=>true,held:c=>c.mode==='hold'||c.pending>0,unread:c=>c.unread>0,groups:c=>c.group}
 function renderList(){const L=$('list');L.textContent='';const q=filter.toLowerCase();const rows=state.chats.filter(c=>keep[tab](c)&&(!q||c.name.toLowerCase().includes(q)))
 if(!rows.length){const e=el('div','empty');const big=el('div','big');big.innerHTML='<svg viewBox="0 0 24 24"><path d="M5 12.5l5 5L19 7"/></svg>';e.append(big,el('b',null,state.chats.length?'Nothing here':'No chats yet'),state.chats.length?'No chats match this filter.':'Messages appear the moment they arrive. Set a chat to Hold to keep the sender on one tick.');L.append(e);return}
-for(const c of rows){const r=el('div','row'+(c.mode==='hold'?' held':'')+(c.unread?' unr':''));const a=el('div','av');fillAvatar(a,c.name,c.jid);const mid=el('div','mid');const nm=el('div','nm');nm.append(el('span',null,c.name));if(c.group)nm.append(el('span','g','group'));
+for(const c of rows){const r=el('div','row'+(c.mode==='hold'?' held':'')+(c.unread?' unr':''));const a=el('div','av');fillAvatar(a,c.name,c.jid);const mid=el('div','mid');const nm=el('div','nm');nm.append(el('span',null,c.name));if(c.group)nm.append(el('span','g','group'));if(c.blocked)nm.append(el('span','g','blocked'));
 mid.append(nm,el('div','pv',c.preview||''));const rt=el('div','rt');rt.append(el('div',null,c.lastTs?fmt(c.lastTs):''));const p=el('div','pills');if(c.mode==='hold')p.append(el('span','pill t','HOLD'));if(c.pending)p.append(el('span','pill h',c.pending));if(c.unread)p.append(el('span','pill',c.unread));rt.append(p);
 r.append(a,mid,rt);r.onclick=()=>openChat(c.jid);L.append(r)}}
 async function refresh(){if(busy)return;try{const r=await api('/api/state');if(!r.ok)return;state=r.j;renderTop();if(!cur)renderList();else await loadChat(false)}catch{$('status').textContent='Engine not reachable'}}
@@ -195,6 +196,8 @@ for(const b of $('seg').children){const on=b.dataset.m===c.mode;b.className=on?'
 $('modebar').classList.toggle('hold',c.mode==='hold')
 $('holdtxt').textContent=c.mode!=='hold'?'':!state.masterOn?'Master is off: delivered normally.':c.pending?c.pending+' held · 1 tick':'Held at 1 tick'
 $('rel').classList.toggle('hidden',!(c.mode==='hold'&&c.pending))
+$('blk').classList.toggle('hidden',!!c.group);if(!blkArmed)$('blk').textContent=c.blocked?'Unblock':'Block';$('bar').classList.toggle('hidden',!!c.blocked)
+if(c.blocked)$('cs').textContent='Blocked on WhatsApp'
 syncMessages(M,c.messages);if(atEnd)M.scrollTop=M.scrollHeight}
 let avFor=null;function fillAvatarOnce(c){if(avFor===c.jid)return;avFor=c.jid;fillAvatar($('cav'),c.name,c.jid)}
 async function openChat(jid){cur=jid;avFor=null;$('msgs').textContent='';$('home').classList.add('hidden');$('chat').classList.remove('hidden');setAct();await loadChat(true)}
@@ -202,6 +205,12 @@ function closeChat(){if(recording)cancelVoice();cur=null;$('chat').classList.add
 $('back').onclick=closeChat
 $('seg').onclick=async e=>{const m=e.target.dataset?.m;if(!m||!cur)return;await api('/api/mode',{jid:cur,mode:m});await refresh();loadChat(false)}
 $('rel').onclick=async()=>{busy=true;$('rel').disabled=true;const r=await api('/api/release',{jid:cur});busy=false;$('rel').disabled=false;if(!r.j.ok&&r.j.remaining)toast(r.j.remaining+' still pending (send failed). Try when connected.');else toast('Delivered '+(r.j.sent||0));refresh()}
+let blkArmed=false
+$('blk').onclick=async()=>{if(!cur)return;const c=(state.chats||[]).find(x=>x.jid===cur);const was=!!c?.blocked
+if(!was&&!blkArmed){blkArmed=true;$('blk').textContent='Tap again to block';setTimeout(()=>{blkArmed=false;if(cur)loadChat(false)},4000);return}
+blkArmed=false
+$('blk').disabled=true;const r=await api('/api/block',{jid:cur,blocked:!was});$('blk').disabled=false
+if(r.j.error)toast(r.j.error==='not_connected'?'Not connected. Try again when online.':'WhatsApp refused the request.');else toast(was?'Unblocked':'Blocked');await refresh();loadChat(false)}
 $('master').onclick=async()=>{await api('/api/master',{on:!state.masterOn});refresh()}
 $('box').onclick=()=>$('box').classList.add('hidden')
 $('q').oninput=e=>{filter=e.target.value;if(state)renderList()}

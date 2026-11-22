@@ -94,7 +94,7 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   function chatRow(jid) {
     const c = meta.chats[jid]
     return { jid, name: nameOf(jid), group: isGroupJid(jid), lastTs: c.lastTs, preview: c.preview, unread: c.unread || 0,
-      mode: hold.modeOf(jid), pending: hold.pendingCount(jid) }
+      mode: hold.modeOf(jid), pending: hold.pendingCount(jid), blocked: !!c.blocked }
   }
 
   function learnName(jid, name) {
@@ -139,6 +139,14 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
         try { onIncoming({ jid, name: nameOf(jid), text: '📞 ' + text, kind: 'call', t }) } catch { }
       }
     } catch { }
+  }
+  // Real WhatsApp block/unblock (server-side), mirrored locally only after WhatsApp accepts it.
+  async function setBlocked(jid, blocked) {
+    if (!meta.chats[jid] || isGroupJid(jid) || !isUserChat(jid)) throw new Error('bad_request')
+    try { await requireSock().updateBlockStatus(jid, blocked ? 'block' : 'unblock') }
+    catch (e) { if (e?.message === 'not_connected') throw e; throw new Error('block_failed') }
+    meta.chats[jid].blocked = !!blocked; saveMeta()
+    return { blocked: !!blocked }
   }
   async function rejectCall(callId, from) {
     if (typeof callId !== 'string' || typeof from !== 'string' || callId.length > 64 || from.length > 128) throw new Error('bad_request')
@@ -207,6 +215,9 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
   function attach(sock) {
     sock.ev.on('messages.upsert', ({ messages: batch, type }) => { for (const m of batch || []) ingest(m, type) })
     const names = list => { for (const c of list || []) learnName(c.id, c.name || c.notify || c.verifiedName); saveMeta() }
+    const mirror = (list, on) => { for (const j of list || []) if (meta.chats[j]) meta.chats[j].blocked = on; saveMeta() }
+    sock.ev.on('blocklist.set', ({ blocklist }) => { for (const j of Object.keys(meta.chats)) delete meta.chats[j].blocked; mirror(blocklist, true) })
+    sock.ev.on('blocklist.update', ({ blocklist, type }) => mirror(blocklist, type === 'add'))
     sock.ev.on('call', calls => { for (const c of calls || []) recordCall(c) })
     sock.ev.on('contacts.upsert', names)
     sock.ev.on('contacts.update', names)
@@ -318,6 +329,11 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
         const j = resolve(arg); if (!j) return 'Select a chat first (/use N).'
         hold.setMode(j, cmd === '/hold' ? 'hold' : 'normal'); return `${nameOf(j)} → ${cmd.slice(1).toUpperCase()}`
       }
+      case '/block': case '/unblock': {
+        const j = resolve(arg); if (!j) return 'Select a chat first (/use N).'
+        try { await setBlocked(j, cmd === '/block') } catch { return 'Could not ' + cmd.slice(1) + ' ' + nameOf(j) + ' (groups cannot be blocked; needs a connection).' }
+        return `${nameOf(j)} ${cmd === '/block' ? 'blocked' : 'unblocked'} on WhatsApp`
+      }
       case '/list': { const h = rows.filter(r => r.mode === 'hold'); return h.length ? h.map(fmt).join('\n') : 'No held chats.' }
       case '/pending': { const p = rows.filter(r => r.pending); return p.length ? p.map(r => `${r.name}: ${r.pending}`).join('\n') : 'Nothing pending.' }
       case '/release': {
@@ -337,14 +353,14 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
         if (arg === 'on' || arg === 'off') hold.setMaster(arg === 'on')
         return 'Master: ' + (hold.isMasterOn() ? 'ON' : 'OFF')
       }
-      default: return 'Commands: /chats /use N /hold /normal /list /pending /release [N|all] /reply text /master on|off'
+      default: return 'Commands: /chats /use N /hold /normal /list /pending /release [N|all] /reply text /block /unblock /master on|off'
     }
   }
 
   return {
-    attach, shouldHoldDeliveryReceipt, recordCall, rejectCall, ingest, flush, photo, release, reply, sendFile, sendVoicePcm, MAX_UPLOAD, markRead, runCommand, hold,
+    attach, shouldHoldDeliveryReceipt, recordCall, rejectCall, setBlocked, ingest, flush, photo, release, reply, sendFile, sendVoicePcm, MAX_UPLOAD, markRead, runCommand, hold,
     chats: sortedChats,
-    chat: (jid, limit = 100) => ({ jid, name: nameOf(jid), group: isGroupJid(jid), mode: hold.modeOf(jid), pending: hold.pendingCount(jid),
+    chat: (jid, limit = 100) => ({ jid, name: nameOf(jid), group: isGroupJid(jid), mode: hold.modeOf(jid), pending: hold.pendingCount(jid), blocked: !!meta.chats[jid]?.blocked,
       messages: messages(jid).slice(-Math.min(300, limit)) }),
     hasChat: jid => !!meta.chats[jid],
     setMode: (jid, mode) => hold.setMode(jid, mode),

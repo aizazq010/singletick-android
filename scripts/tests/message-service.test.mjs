@@ -266,3 +266,25 @@ test('voice PCM from the app is encoded to Ogg/Opus and sent as a voice note', a
   const p2 = join(dir, 'rec2.pcm'); writeFileSync(p2, Buffer.alloc(96000))
   await assert.rejects(noEnc.sendVoicePcm(J, p2), /voice_unavailable/)
 })
+
+test('block/unblock: calls WhatsApp, mirrors state, rejects groups, keeps state when WhatsApp fails', async () => {
+  const { sock, svc, incoming } = setup()
+  const calls = []
+  sock.updateBlockStatus = async (j, a) => { if (sock.failBlock) throw new Error('x'); calls.push([j, a]) }
+  await svc.ingest(incoming(J, 'b1', { conversation: 'hi' }), 'notify')
+  await svc.ingest(incoming(G, 'g1', { conversation: 'hi' }, { key: { participant: '333@s.whatsapp.net' } }), 'notify')
+  assert.deepEqual(await svc.setBlocked(J, true), { blocked: true })
+  assert.deepEqual(calls, [[J, 'block']])
+  assert.equal(svc.chats().find(c => c.jid === J).blocked, true)
+  assert.equal(svc.chat(J).blocked, true)
+  await assert.rejects(svc.setBlocked(G, true), /bad_request/)
+  sock.failBlock = true
+  await assert.rejects(svc.setBlocked(J, false), /block_failed/)
+  assert.equal(svc.chat(J).blocked, true)
+  sock.failBlock = false
+  await svc.setBlocked(J, false)
+  assert.equal(svc.chat(J).blocked, false)
+  sock.ev.emit('blocklist.update', { blocklist: [J], type: 'add' })
+  assert.equal(svc.chat(J).blocked, true)
+  assert.match(await svc.runCommand('/use 1'), /Using/)
+})
