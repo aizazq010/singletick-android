@@ -52,7 +52,7 @@ function report(phase, fields = {}) {
   currentPhase = phase
   const allowed = new Set(['pairingCode', 'closeCode', 'reason', 'attempt'])
   const safe = {
-    schema: 8, version: '8.30', phase, updatedAt: new Date().toISOString(),
+    schema: 8, version: '8.31', phase, updatedAt: new Date().toISOString(),
     elapsedSeconds: Math.max(0, Math.round((Date.now() - createdAt) / 1000)),
     milestone, qrSeen, pairingRequested, sessionRegistered: registrationSeen,
     sessionConnected, everConnected, connectionOpenCount, lastConnectedSeconds,

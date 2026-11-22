@@ -60,7 +60,7 @@ export function startApiServer({ dir, service, getStatus, port: preferredPort = 
         const jid = url.searchParams.get('jid') || ''
         if (!service.hasChat(jid)) return send(res, 404, { error: 'no_chat' })
         service.markRead(jid)
-        return send(res, 200, service.chat(jid, Number(url.searchParams.get('limit')) || 100))
+        return send(res, 200, service.chat(jid, Number(url.searchParams.get('limit')) || 300))
       }
       if (req.method === 'GET' && url.pathname === '/photo') {
         const file = await service.photo(url.searchParams.get('jid') || '')

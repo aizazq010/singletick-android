@@ -54,6 +54,7 @@ header h1{font-size:19px;margin:0;font-weight:700;letter-spacing:-.01em;white-sp
 .pill{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--acc);color:#04150d;font-size:11.5px;font-weight:750;display:inline-flex;align-items:center;justify-content:center}
 .pill.h{background:var(--warn);color:#201500}
 .pill.t{background:transparent;color:var(--warn);border:1px solid #6b5217;font-size:9.5px;padding:0 6px;letter-spacing:.06em}
+.morebtn{display:block;margin:8px auto;padding:7px 14px;border-radius:14px;border:1px solid var(--line);background:var(--s2);color:var(--dim);font-size:12.5px}
 .empty{padding:64px 32px;color:var(--dim);text-align:center;line-height:1.5}
 .empty .big{width:64px;height:64px;border-radius:20px;background:var(--s2);border:1px solid var(--line);margin:0 auto 16px;display:flex;align-items:center;justify-content:center}
 .empty .big svg{width:30px;height:30px;stroke:var(--acc);stroke-width:2.6}
@@ -142,7 +143,7 @@ a{color:var(--link)}
 </div>
 <div id="box" class="hidden"><img alt=""></div>
 <script>
-const $=id=>document.getElementById(id);let cur=null,curChat=null,state=null,busy=false,filter='',tab='all',recording=false,recTimer=null,recStart=0
+const $=id=>document.getElementById(id);let lim=300,cur=null,curChat=null,state=null,busy=false,filter='',tab='all',recording=false,recTimer=null,recStart=0
 const api=(p,b)=>fetch(p,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json().then(j=>({ok:r.ok,j})))
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 const sameDay=(a,b)=>a.toDateString()===b.toDateString()
@@ -170,7 +171,7 @@ $('chips').onclick=e=>{const f=e.target.dataset?.f;if(!f)return;tab=f;for(const 
 
 /* ---------- chat ---------- */
 const DOCEXT=e=>(e||'').split('.').pop().slice(0,4).toUpperCase()||'FILE'
-function buildMsg(m){const d=el('div','m'+(m.me?' me':'')+(m.kind==='viewonce'?' vo':'')+(m.kind==='call'?' call':'')+(m.held?' held':''));d.dataset.key=m.id
+function buildMsg(m){const d=el('div','m'+(m.me?' me':'')+(m.kind==='viewonce'||m.kind==='undecrypted'?' vo':'')+(m.kind==='call'?' call':'')+(m.held?' held':''));d.dataset.key=m.id
 if(m.fromName&&!m.me){const w=el('div','who',m.fromName);w.style.color='hsl('+hue(m.fromName)+' 70% 68%)';d.append(w)}
 if(m.media){const u='/media/'+m.media
 if(m.kind==='image'||m.kind==='sticker'){const i=new Image();i.src=u;i.loading='lazy';i.alt='';if(m.kind==='sticker')i.className='sticker';else i.onclick=()=>{$('box').firstElementChild.src=u;$('box').classList.remove('hidden')};d.append(i)}
@@ -182,12 +183,13 @@ else if(m.kind!=='text'&&m.kind!=='viewonce')d.append(el('div','who','['+m.kind+
 if(m.text&&m.kind!=='call'){const t=el('div');linkify(m.text,t);d.append(t)}d.append(el('div','ts'));return d}
 // Keyed reconcile: nodes (and any playing media) are reused, never recreated by polling.
 function syncMessages(M,list){const have=new Map();for(const n of M.children)have.set(n.dataset.key,n);const order=[];let lastDay=''
+if(curChat&&curChat.total>list.length){let b=have.get('more');if(!b){b=el('button','morebtn','Show earlier messages');b.dataset.key='more';b.onclick=async()=>{const h=M.scrollHeight;lim+=300;await loadChat(false);M.scrollTop+=M.scrollHeight-h}}order.push(b)}
 for(const m of list){const dk=new Date(m.t).toDateString();if(dk!==lastDay){lastDay=dk;const key='d:'+dk;let n=have.get(key);if(!n){n=el('div','day',dayLabel(m.t));n.dataset.key=key}order.push(n)}
-let n=have.get(m.id);const sig=m.media?'m':'x';if(n&&n.dataset.sig!==sig&&!n.querySelector('video,audio')){n=null}
+let n=have.get(m.id);const sig=(m.media?'m':'x')+m.kind+(m.text||'').length;if(n&&n.dataset.sig!==sig&&!n.querySelector('video,audio')){n=null}
 if(!n){n=buildMsg(m);n.dataset.sig=sig}n.classList.toggle('held',!!m.held);const ts=n.querySelector('.ts');const label=fmt(m.t)+(m.held?' · held (sender sees 1 tick)':'');if(ts.textContent!==label)ts.textContent=label;order.push(n)}
 const keepSet=new Set(order);for(const n of [...M.children])if(!keepSet.has(n))n.remove()
 order.forEach((n,i)=>{if(M.children[i]!==n)M.insertBefore(n,M.children[i]||null)})}
-async function loadChat(scroll){if(!cur)return;const r=await api('/api/chat?jid='+encodeURIComponent(cur));if(!r.ok)return;const c=r.j,M=$('msgs');curChat=c
+async function loadChat(scroll){if(!cur)return;const r=await api('/api/chat?jid='+encodeURIComponent(cur)+'&limit='+lim);if(!r.ok)return;const c=r.j,M=$('msgs');curChat=c
 const atEnd=scroll||M.scrollHeight-M.scrollTop-M.clientHeight<90
 $('ct').textContent=c.name;fillAvatarOnce(c)
 $('cs').textContent=(c.group?'Group · ':'')+(c.mode==='hold'?(c.pending?c.pending+' held':'Hold on'):'Normal')
@@ -200,7 +202,7 @@ $('blk').classList.toggle('hidden',!!c.group);if(!blkArmed)$('blk').textContent=
 if(c.blocked)$('cs').textContent='Blocked on WhatsApp'
 syncMessages(M,c.messages);if(atEnd)M.scrollTop=M.scrollHeight}
 let avFor=null;function fillAvatarOnce(c){if(avFor===c.jid)return;avFor=c.jid;fillAvatar($('cav'),c.name,c.jid)}
-async function openChat(jid){cur=jid;avFor=null;$('msgs').textContent='';$('home').classList.add('hidden');$('chat').classList.remove('hidden');setAct();await loadChat(true)}
+async function openChat(jid){lim=300;cur=jid;avFor=null;$('msgs').textContent='';$('home').classList.add('hidden');$('chat').classList.remove('hidden');setAct();await loadChat(true)}
 function closeChat(){if(recording)cancelVoice();cur=null;$('chat').classList.add('hidden');$('home').classList.remove('hidden');refresh()}
 $('back').onclick=closeChat
 $('seg').onclick=async e=>{const m=e.target.dataset?.m;if(!m||!cur)return;await api('/api/mode',{jid:cur,mode:m});await refresh();loadChat(false)}

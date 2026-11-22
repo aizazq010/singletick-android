@@ -288,3 +288,28 @@ test('block/unblock: calls WhatsApp, mirrors state, rejects groups, keeps state 
   assert.equal(svc.chat(J).blocked, true)
   assert.match(await svc.runCommand('/use 1'), /Using/)
 })
+
+test('busy group: nothing silently dropped (undecrypted placeholder replaced, unknown types shown, out-of-order sorted, >300 kept)', async () => {
+  const { svc, incoming } = setup()
+  const P = { key: { participant: '333@s.whatsapp.net' } }
+  for (let i = 0; i < 450; i++) await svc.ingest({ ...incoming(G, 'm' + i, { conversation: 'n' + i }, P), messageTimestamp: 1700000100 + i }, 'notify')
+  const full = svc.chat(G, 3000)
+  assert.equal(full.messages.length, 450)
+  assert.equal(full.total, 450)
+  assert.equal(svc.chat(G, 300).messages.length, 300)
+  // could not decrypt -> placeholder, then retry delivers the real text under the same id
+  await svc.ingest({ key: { remoteJid: G, id: 'x1', fromMe: false, participant: '333@s.whatsapp.net' }, messageStubType: 2, messageTimestamp: 1700001000 }, 'notify')
+  assert.equal(svc.chat(G, 3000).messages.find(m => m.id === 'x1').kind, 'undecrypted')
+  await svc.ingest({ ...incoming(G, 'x1', { conversation: 'real' }, P), messageTimestamp: 1700001000 }, 'notify')
+  const x1 = svc.chat(G, 3000).messages.filter(m => m.id === 'x1')
+  assert.equal(x1.length, 1); assert.equal(x1[0].text, 'real')
+  // poll + unknown content type are shown; reactions are not
+  await svc.ingest(incoming(G, 'p1', { pollCreationMessage: { name: 'Lunch?', options: [{ optionName: 'Yes' }] } }, P), 'notify')
+  await svc.ingest(incoming(G, 'u1', { somethingNewMessage: {} }, P), 'notify')
+  await svc.ingest(incoming(G, 'r1', { reactionMessage: {} }, P), 'notify')
+  const ids = svc.chat(G, 3000).messages.map(m => m.id)
+  assert.ok(ids.includes('p1') && ids.includes('u1') && !ids.includes('r1'))
+  // late older message lands in time order
+  await svc.ingest({ ...incoming(G, 'old', { conversation: 'late' }, P), messageTimestamp: 1699990000 }, 'append')
+  assert.equal(svc.chat(G, 3000).messages[0].id, 'old')
+})

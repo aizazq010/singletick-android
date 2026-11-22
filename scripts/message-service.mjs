@@ -6,7 +6,7 @@ import { join, basename } from 'node:path'
 import { createHash } from 'node:crypto'
 import { createHoldStore } from './hold-engine.mjs'
 
-const MAX_MSGS_PER_CHAT = 300
+const MAX_MSGS_PER_CHAT = 3000
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024
 const MAX_TEXT = 8000
 const KEEP_MEDIA_FILES = 400
@@ -45,7 +45,22 @@ export function describeMessage(message) {
   if (m.stickerMessage) return { kind: 'sticker', text: '', mime: m.stickerMessage.mimetype || 'image/webp', hasMedia: true }
   if (m.contactMessage) return { kind: 'contact', text: String(m.contactMessage.displayName || 'Contact') }
   if (m.locationMessage) return { kind: 'location', text: 'Location' }
-  return null // protocol/reaction/etc: not shown
+  if (m.pollCreationMessage || m.pollCreationMessageV2 || m.pollCreationMessageV3) {
+    const p = m.pollCreationMessage || m.pollCreationMessageV2 || m.pollCreationMessageV3
+    return { kind: 'text', text: '📊 Poll: ' + String(p.name || '') + (p.options?.length ? '\n' + p.options.map(o => '• ' + o.optionName).join('\n') : '') }
+  }
+  if (m.ptvMessage) return { kind: 'video', text: '', mime: m.ptvMessage.mimetype || 'video/mp4', hasMedia: true }
+  if (m.liveLocationMessage) return { kind: 'location', text: 'Live location' }
+  if (m.buttonsMessage || m.listMessage || m.templateMessage || m.interactiveMessage || m.buttonsResponseMessage || m.listResponseMessage) {
+    const x = m.buttonsMessage || m.listMessage || m.templateMessage || m.interactiveMessage || m.buttonsResponseMessage || m.listResponseMessage
+    return { kind: 'text', text: String(x.contentText || x.description || x.selectedDisplayText || x.title || x.body?.text || '[Interactive message]').slice(0, 2000) }
+  }
+  // Known non-content: never shown. Anything else is surfaced, so no message silently disappears.
+  const IGNORE = new Set(['reactionMessage', 'encReactionMessage', 'protocolMessage', 'senderKeyDistributionMessage', 'messageContextInfo',
+    'pollUpdateMessage', 'keepInChatMessage', 'pinInChatMessage', 'requestPhoneNumberMessage', 'peerDataOperationRequestMessage',
+    'deviceSentMessage', 'sendPaymentMessage'])
+  const other = Object.keys(m).filter(k => !IGNORE.has(k) && m[k] != null)
+  return other.length ? { kind: 'text', text: '[Unsupported message: ' + other[0].replace(/Message(V\d)?$/, '') + ']' } : null
 }
 
 export const isGroupJid = jid => typeof jid === 'string' && jid.endsWith('@g.us')
@@ -158,19 +173,28 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
       const key = msg?.key
       if (!key?.id || !isUserChat(key.remoteJid)) return
       // WhatsApp does not deliver view-once content to linked devices ("unavailable" node).
+      const undecrypted = !msg.message && msg.messageStubType === 2 // CIPHERTEXT: could not decrypt (yet)
       const d = msg.message ? describeMessage(msg.message)
+        : undecrypted ? { kind: 'undecrypted', text: 'Could not decrypt this message yet. WhatsApp is retrying; it replaces this when it arrives.' }
         : key.isViewOnce ? { kind: 'viewonce', text: 'View-once message. WhatsApp only lets the primary phone open these.' } : null
       if (!d) return
       const jid = key.remoteJid
       const list = messages(jid)
-      if (list.some(x => x.id === key.id)) return // dedupe (history replays, retries)
+      const dup = list.findIndex(x => x.id === key.id)
+      if (dup >= 0) {
+        // A retried decrypt delivers the real content under the same id: replace the placeholder.
+        if (list[dup].kind === 'undecrypted' && !undecrypted) list.splice(dup, 1)
+        else return // dedupe (history replays, retries)
+      }
       const t = (Number(msg.messageTimestamp) || Math.floor(now() / 1000)) * 1000
       const fromMe = !!key.fromMe
       if (!fromMe && msg.pushName) learnName(isGroupJid(jid) ? key.participant : jid, msg.pushName)
       const rec = { id: key.id, me: fromMe, t, kind: d.kind, text: String(d.text || '').slice(0, MAX_TEXT),
         from: key.participant || undefined, fromName: isGroupJid(jid) && !fromMe ? (msg.pushName || meta.contacts[key.participant] || (key.participant ? phoneLabel(key.participant) : undefined)) : undefined,
         mime: d.mime, name: d.name, media: null, held: !fromMe && hold.pendingEntries(jid).some(p => p.id === key.id) }
-      list.push(rec)
+      let at = list.length
+      while (at > 0 && list[at - 1].t > t) at-- // keep time order when a backlog arrives out of order
+      list.splice(at, 0, rec)
       if (list.length > MAX_MSGS_PER_CHAT) list.splice(0, list.length - MAX_MSGS_PER_CHAT)
       const c = meta.chats[jid] ||= { lastTs: 0, preview: '', unread: 0 }
       if (t >= c.lastTs) { c.lastTs = t; c.preview = d.text ? d.text.slice(0, 80) : '[' + d.kind + ']' }
@@ -361,7 +385,7 @@ export function createMessageService({ dir, getSocket, downloadMedia, fetchBuffe
     attach, shouldHoldDeliveryReceipt, recordCall, rejectCall, setBlocked, ingest, flush, photo, release, reply, sendFile, sendVoicePcm, MAX_UPLOAD, markRead, runCommand, hold,
     chats: sortedChats,
     chat: (jid, limit = 100) => ({ jid, name: nameOf(jid), group: isGroupJid(jid), mode: hold.modeOf(jid), pending: hold.pendingCount(jid), blocked: !!meta.chats[jid]?.blocked,
-      messages: messages(jid).slice(-Math.min(300, limit)) }),
+      total: messages(jid).length, messages: messages(jid).slice(-Math.min(MAX_MSGS_PER_CHAT, limit)) }),
     hasChat: jid => !!meta.chats[jid],
     setMode: (jid, mode) => hold.setMode(jid, mode),
     setMaster: on => hold.setMaster(on),
